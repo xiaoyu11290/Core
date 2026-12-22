@@ -16,7 +16,13 @@ import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScroll
 import { EmptyState } from "../../components/ui/EmptyState";
 import { useAuth, useUser } from "@clerk/expo";
 import { useNavigation, useNavigationState } from "@react-navigation/native";
-import { use, type ComponentProps } from "react";
+import { use, useState, type ComponentProps } from "react";
+import { corePhone } from "../core/corePhone";
+import {
+  CoreSettingsSheet,
+  useCoreSettingsProject,
+  type CoreSettingsPage,
+} from "../core/CoreSettingsSheet";
 import { Platform, View } from "react-native";
 import { useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
 import { deriveProjectGroupLabel } from "@t3tools/client-runtime/state/project-grouping";
@@ -69,6 +75,7 @@ function useSettingsListPlacement() {
 }
 
 function SettingsListContent() {
+  if (corePhone) return <CoreSettingsList />;
   return hasCloudPublicConfig() ? <ConfiguredSettingsRouteScreen /> : <LocalSettingsRouteScreen />;
 }
 
@@ -185,7 +192,38 @@ function environmentsRow(label: string, count: number): SettingsListRow {
   };
 }
 
-function SettingsList(props: { readonly connections: readonly SettingsListRow[] }) {
+type CoreIndex = {
+  readonly project?: string;
+  readonly open: (page: CoreSettingsPage) => void;
+};
+
+function CoreSettingsList() {
+  const { savedConnectionsById } = useSavedRemoteConnections();
+  const project = useCoreSettingsProject();
+  const [sheet, setSheet] = useState<{
+    page: CoreSettingsPage;
+    project: NonNullable<typeof project>;
+  } | null>(null);
+  return (
+    <>
+      <SettingsList
+        connections={[environmentsRow("设备共享与访问", Object.keys(savedConnectionsById).length)]}
+        core={{
+          project: project?.title,
+          open: (page) => {
+            if (project) setSheet({ page, project });
+          },
+        }}
+      />
+      {sheet ? <CoreSettingsSheet {...sheet} close={() => setSheet(null)} /> : null}
+    </>
+  );
+}
+
+function SettingsList(props: {
+  readonly connections: readonly SettingsListRow[];
+  readonly core?: CoreIndex;
+}) {
   const gt = useGT();
   // UIKit's scroll-edge material takes the scroll view's own color; like the chat list, match
   // the sidebar's surface so the bar doesn't darken over content at rest.
@@ -197,11 +235,11 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
   const workspace = useWorkspaceTabs();
   const query = workspace?.state.tabs.settings.query ?? "";
   const overflowRows = useOverflowRows();
-  const indexSections = useSettingsIndexSections();
+  const indexSections = useSettingsIndexSections(props.core);
   const sections = filterSettingsSections(
     [
       { rows: overflowRows },
-      { title: gt("Connections"), rows: props.connections },
+      { title: props.core ? "设备" : gt("Connections"), rows: props.connections },
       ...indexSections,
     ],
     query,
@@ -250,7 +288,7 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
   );
 }
 
-function useSettingsIndexSections(): SettingsListSection[] {
+function useSettingsIndexSections(core?: CoreIndex): SettingsListSection[] {
   const gt = useGT();
   const { selectedTargets, projectGroups, selectedProjectKey } = useSettingsEnvironmentFilter();
   const noServerTargets = selectedTargets.length === 0;
@@ -277,6 +315,71 @@ function useSettingsIndexSections(): SettingsListSection[] {
   ): SettingsListRow => ({ id: target, icon, label, localizeLabel: false, target, ...extra });
   const serverPage = (target: SettingsPageTarget, icon: SettingsListRow["icon"], label: string) =>
     page(target, icon, label, { disabled: noServerTargets });
+  if (core) {
+    const projectPage = (
+      id: CoreSettingsPage,
+      icon: SettingsListRow["icon"],
+      label: string,
+    ): SettingsListRow => ({
+      id,
+      icon,
+      label,
+      localizeLabel: false,
+      value: core.project ?? "连接电脑后选择项目",
+      localizeValue: false,
+      disabled: !core.project,
+      onPress: () => core.open(id),
+    });
+    return [
+      {
+        title: "应用",
+        rows: [
+          page("SettingsOrganization", "gearshape", "常规"),
+          page("SettingsAppearance", "paintbrush", "外观"),
+          page("SettingsFollowUp", "bubble.left.and.bubble.right", "对话与追问"),
+          page("SettingsVoice", "mic", "语音输入"),
+          page("SettingsKeyboard", "keyboard", "键盘快捷键"),
+          ...(navigationCustomizationAvailable()
+            ? [page("SettingsNavigation", "line.3.horizontal", "导航栏")]
+            : []),
+        ],
+      },
+      {
+        title: "Agent 与协作",
+        rows: [
+          serverPage("SettingsProviderAccounts", "person.crop.circle", "Agent 与账号"),
+          projectPage("models", { ios: "cpu", android: "bolt" }, "模型与分工"),
+          projectPage("rules", { ios: "square.stack.3d.up", android: "chat" }, "主对话与任务"),
+          serverPage("SettingsThreads", "text.bubble", "会话设置"),
+          page("SettingsScheduledTasks", "clock", "定时任务"),
+        ],
+      },
+      {
+        title: "工作区",
+        rows: [
+          page(
+            "SettingsProjectOverview",
+            "folder",
+            "项目",
+            selectedProjectKey !== null ? { value: projectLabel, localizeValue: false } : undefined,
+          ),
+          projectPage("memory", { ios: "book", android: "folder" }, "记忆库"),
+          serverPage("SettingsEnvironmentSourceControl", "arrow.triangle.branch", "Git"),
+          serverPage("SettingsWorktrees", "square.on.square", "工作树"),
+        ],
+      },
+      {
+        title: "数据",
+        rows: [
+          page("SettingsArchive", "archivebox", "归档"),
+          page("SettingsClientStorage", "internaldrive", "设备存储"),
+          serverPage("SettingsEnvironmentMaintenance", "arrow.clockwise", "数据与维护"),
+          page("SettingsLabs", "flask", "实验性功能"),
+          page("SettingsAbout", "info.circle", "关于 Core"),
+        ],
+      },
+    ];
+  }
   // The same pages and groups as Settings on web, minus what mobile has no setting for.
   return [
     {

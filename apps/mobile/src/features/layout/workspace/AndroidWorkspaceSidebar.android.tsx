@@ -1,4 +1,5 @@
 import { useAndroidFloatingTabs } from "../../settings/appearance/AppearancePreferencesProvider";
+import { AndroidConversationList } from "./AndroidConversationList";
 import { WorkspaceNoTabs } from "./WorkspaceNoTabs";
 import { useEnabledNavigationTabs } from "./navigation-tabs";
 import { NAVIGATION_TAB_ORDER } from "./navigation-tab-order";
@@ -43,9 +44,11 @@ export function AndroidWorkspaceSidebar() {
         selected={workspace.state.selectedTab}
         renderTab={(tab) =>
           tab === "threads" ? (
-            <AndroidHomeFabLayout sidebar disabled={coveredByPage} onStartNewTask={startNewTask}>
-              <WorkspaceThreadSidebar />
-            </AndroidHomeFabLayout>
+            <AndroidConversationList>
+              <AndroidHomeFabLayout sidebar disabled={coveredByPage} onStartNewTask={startNewTask}>
+                <WorkspaceThreadSidebar />
+              </AndroidHomeFabLayout>
+            </AndroidConversationList>
           ) : tab !== "pullRequests" ? (
             <View className="flex-1 bg-screen" />
           ) : (

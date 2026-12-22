@@ -1,7 +1,40 @@
-import { readHostedPairingRequest } from "@t3tools/shared/remote";
+import { readPairingAppLink, resolveRemotePairingTarget } from "@t3tools/shared/remote";
 import * as Schema from "effect/Schema";
 
-const MOBILE_PAIRING_URL_PARAM = "pairingUrl";
+export function personalRelayOrigin(
+  configured: string | undefined,
+  expiry: string | undefined,
+  now: number,
+) {
+  if (!configured || !Number.isSafeInteger(Number(expiry)) || Number(expiry) <= now)
+    return undefined;
+  try {
+    const url = new URL(configured);
+    return url.protocol === "https:" &&
+      !url.username &&
+      !url.password &&
+      url.pathname === "/" &&
+      !url.search &&
+      !url.hash
+      ? url.origin
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function personalRelayPairing(origin: string | undefined, host: string, code: string) {
+  if (!origin || !host.trim()) return null;
+  try {
+    const entered = new URL(host.includes("://") ? host.trim() : "https://" + host.trim());
+    if (entered.host !== new URL(origin).host || entered.username || entered.password) return null;
+    // Mac's helper exchanges the 12-character local code for a case-sensitive, single-use QR link.
+    const normalized = code.trim();
+    return { host: origin, code: normalized, valid: /^[A-Za-z0-9_-]{43}$/.test(normalized) };
+  } catch {
+    return null;
+  }
+}
 
 function isIpLiteral(host: string): boolean {
   try {
@@ -47,24 +80,12 @@ export function parsePairingUrl(url: string): { host: string; code: string } {
   if (!trimmed) return { host: "", code: "" };
 
   try {
-    const parsed = new URL(trimmed);
-    const hostedPairingRequest = readHostedPairingRequest(parsed);
-    if (hostedPairingRequest) {
-      return {
-        host: hostedPairingRequest.host.replace(/\/$/, ""),
-        code: hostedPairingRequest.token,
-      };
-    }
-
-    const hashParams = new URLSearchParams(parsed.hash.slice(1));
-    const hashToken = hashParams.get("token");
-    const queryToken = parsed.searchParams.get("token");
-    const code = hashToken || queryToken || "";
-
-    parsed.hash = "";
-    parsed.search = "";
-    parsed.pathname = "/";
-    return { host: parsed.toString().replace(/\/$/, ""), code };
+    const target = resolveRemotePairingTarget({
+      pairingUrl: readPairingAppLink(trimmed) ?? trimmed,
+    });
+    const backend = new URL(target.httpBaseUrl);
+    if (backend.username || backend.password) return { host: "", code: "" };
+    return { host: backend.origin, code: target.credential };
   } catch {
     return { host: trimmed, code: "" };
   }
@@ -72,19 +93,9 @@ export function parsePairingUrl(url: string): { host: string; code: string } {
 
 export function extractPairingUrlFromQrPayload(payload: string): string {
   const trimmed = payload.trim();
-  if (!trimmed) {
+  const pairingUrl = readPairingAppLink(trimmed) ?? trimmed;
+  if (!parsePairingUrl(pairingUrl).code) {
     throw new PairingQrPayloadEmptyError({});
   }
-
-  try {
-    const url = new URL(trimmed);
-    if (url.protocol === "t3code:") {
-      const pairingUrl = url.searchParams.get(MOBILE_PAIRING_URL_PARAM)?.trim() ?? "";
-      if (pairingUrl.length > 0) {
-        return pairingUrl;
-      }
-    }
-  } catch {}
-
-  return trimmed;
+  return pairingUrl;
 }

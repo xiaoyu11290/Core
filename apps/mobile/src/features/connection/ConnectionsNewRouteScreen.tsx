@@ -4,6 +4,7 @@ import * as Dialog from "../../components/ui/Dialog";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { useAuth } from "@clerk/expo";
 import { CameraView, useCameraPermissions } from "expo-camera";
+import { ClipboardPasteButton, isPasteButtonAvailable } from "expo-clipboard";
 import * as Haptics from "expo-haptics";
 import {
   StackActions,
@@ -19,13 +20,15 @@ import { Linking, Pressable, StyleSheet, View } from "react-native";
 import Svg, { Defs, RadialGradient, Rect, Stop } from "react-native-svg";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { cn } from "../../lib/cn";
-import { useUniwindTheme } from "../../lib/useUniwindTheme";
+import { Button } from "../../components/ui/Button";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { AppText as Text, AppTextInput, type AppTextInputProps } from "../../components/ui/AppText";
 import { FrostedCutout } from "../../components/ui/FrostedCutout";
 import {
   buildPairingUrl,
+  personalRelayOrigin,
+  personalRelayPairing,
   extractPairingUrlFromQrPayload,
   PairingQrPayloadEmptyError,
   parsePairingUrl,
@@ -39,6 +42,12 @@ import { splitEnvironmentSections } from "./environmentSections";
 import { leaveSettingsPage } from "../settings/settings-navigation";
 import { workspaceHasColumns } from "../layout/workspace/workspace-selection-store";
 
+const relayOrigin = () =>
+  personalRelayOrigin(
+    process.env.EXPO_PUBLIC_CORE_RELAY_ORIGIN,
+    process.env.EXPO_PUBLIC_CORE_RELAY_UNTIL,
+    Date.now(),
+  );
 const isPairingQrPayloadEmptyError = Schema.is(PairingQrPayloadEmptyError);
 
 type ConnectionsNewRouteParams = {
@@ -77,7 +86,9 @@ function PairingForm({
   const insets = useSafeAreaInsets();
   const [initialPairing] = useState(() => parsePairingUrl(routePairingUrl || connectionPairingUrl));
   const [hostInput, setHostInput] = useState(initialPairing.host);
-  const [codeInput, setCodeInput] = useState(initialPairing.code);
+  // iOS offers to save a password if a scanned or pasted token populates a secure text field.
+  const [linkCode, setLinkCode] = useState(initialPairing.code);
+  const [codeInput, setCodeInput] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   // The user's own edit or submit dismisses the dev auto-connect report.
@@ -95,23 +106,59 @@ function PairingForm({
   // A good scan parks the camera so it can't re-read the code over later edits.
   const [scanComplete, setScanComplete] = useState(false);
 
-  const headerIconColor = useUniwindTheme()["--color-icon"];
+  // A keyboard can deliver a URL in multiple edits. Replacing the focused value drops its suffix.
+  const linkInput = codeInput.includes("://")
+    ? codeInput
+    : /[?#&](token|pairingUrl)=/.test(hostInput)
+      ? hostInput
+      : null;
+  const fields = linkInput
+    ? parsePairingUrl(linkInput)
+    : { host: hostInput, code: linkCode || codeInput };
+  const origin = relayOrigin();
+  const relay = personalRelayPairing(origin, fields.host, fields.code);
+  const connectDisabled =
+    connecting || !fields.host.trim() || !fields.code.trim() || relay?.valid === false;
 
-  const connectDisabled = connecting || hostInput.trim().length === 0;
+  const changeHost = (value: string) => {
+    clearError();
+    setCodeInput("");
+    setLinkCode("");
+    setHostInput(value);
+    setScanComplete(false);
+    onChangeConnectionPairingUrl("");
+  };
 
   const clearError = () => {
     setSubmitError(null);
     setOwnAttempt(true);
   };
 
-  const handleHostChange = (value: string) => {
-    setHostInput(value);
+  const applyLink = (link: ReturnType<typeof parsePairingUrl>) => {
     clearError();
+    setHostInput(link.host);
+    setLinkCode(link.code);
+    setCodeInput("");
+    setScanComplete(true);
   };
 
-  const handleCodeChange = (value: string) => {
-    setCodeInput(value);
+  const finishLinkEdit = () => {
+    if (linkInput && fields.code) applyLink(fields);
+  };
+
+  const handleInputChange = (field: "host" | "code", value: string) => {
     clearError();
+    if (field === "host") {
+      // Never send a scanned credential to a different address after an edit.
+      if (value.trim() !== hostInput.trim()) {
+        setLinkCode("");
+        if (origin && (relay || personalRelayPairing(origin, value, ""))) setCodeInput("");
+      }
+      setHostInput(value);
+    } else {
+      setLinkCode("");
+      setCodeInput(value);
+    }
   };
 
   const handleScanPress = async () => {
@@ -132,7 +179,7 @@ function PairingForm({
   };
 
   const handleQrScan = ({ data }: { readonly data: string }) => {
-    if (scannerLocked) {
+    if (scannerLocked || connecting || scanComplete) {
       return;
     }
 
@@ -140,11 +187,8 @@ function PairingForm({
 
     try {
       const pairingUrl = extractPairingUrlFromQrPayload(data);
-      const { host, code } = parsePairingUrl(pairingUrl);
-      setHostInput(host);
-      setCodeInput(code);
+      applyLink(parsePairingUrl(pairingUrl));
       onChangeConnectionPairingUrl(pairingUrl);
-      setScanComplete(true);
       setScannerLocked(false);
     } catch (error) {
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
@@ -163,7 +207,13 @@ function PairingForm({
   };
 
   const handleSubmit = async () => {
-    const pairingUrl = buildPairingUrl(hostInput, codeInput);
+    if (connectDisabled) return;
+    finishLinkEdit();
+    if (relay && relayOrigin() !== relay.host) {
+      setSubmitError("外网配对地址已到期。请使用 Mac 上新生成的配对链接。");
+      return;
+    }
+    const pairingUrl = buildPairingUrl(relay?.host ?? fields.host, relay?.code ?? fields.code);
     setOwnAttempt(true);
     setSubmitError(null);
     setIsSubmitting(true);
@@ -192,10 +242,9 @@ function PairingForm({
       title="Add environment"
       actions={[
         {
-          accessibilityLabel: connecting ? "Connecting" : "Add environment",
+          accessibilityLabel: connecting ? "Connecting" : "Connect",
           loading: connecting,
           icon: "checkmark",
-          tintColor: headerIconColor,
           disabled: connectDisabled,
           onPress: () => {
             void handleSubmit();
@@ -216,8 +265,43 @@ function PairingForm({
         }}
       >
         <View collapsable={false} className="gap-6.5">
+          {origin ? (
+            <View className="gap-2">
+              <View className="flex-row gap-2">
+                <View className="flex-1">
+                  <Button
+                    label="同一 Wi-Fi"
+                    tone={relay ? "secondary" : "primary"}
+                    disabled={connecting}
+                    onPress={() => {
+                      if (relay) changeHost("");
+                    }}
+                  />
+                </View>
+                <View className="flex-1">
+                  <Button
+                    label="外网连接"
+                    tone={relay ? "primary" : "secondary"}
+                    disabled={connecting}
+                    onPress={() => {
+                      if (!relay) changeHost(origin);
+                    }}
+                  />
+                </View>
+              </View>
+              <Text localize={false} className="px-2 text-sm leading-normal text-foreground-muted">
+                {relay
+                  ? "用 Mac 上的「外网配对」生成二维码，在这里扫码。12 位配对码只在 Mac 上使用。"
+                  : "在电脑 Core 的「设备共享与访问」里创建链接，扫描二维码。离开家里或办公室后，请用外网连接。"}
+              </Text>
+            </View>
+          ) : null}
           <PairingScanCard
-            cameraActive={cameraPermission?.granted === true && screenFocused && !scanComplete}
+            relay={Boolean(relay)}
+            cameraActive={
+              cameraPermission?.granted === true && screenFocused && !scanComplete && !connecting
+            }
+            complete={scanComplete && !connectDisabled}
             onScan={handleQrScan}
             onScanPress={() => {
               void handleScanPress();
@@ -225,7 +309,28 @@ function PairingForm({
           />
 
           <View collapsable={false} className="gap-2">
-            <Text className="px-4 text-sm font-t3-medium text-foreground-muted">Or enter it</Text>
+            <View className="flex-row items-center gap-2 px-4">
+              <Text className="flex-1 text-sm font-t3-medium text-foreground-muted">
+                {relay
+                  ? "也可以粘贴完整的外网链接"
+                  : "Paste a pairing link or enter the address and code"}
+              </Text>
+              {isPasteButtonAvailable && !connecting ? (
+                <ClipboardPasteButton
+                  acceptedContentTypes={["plain-text", "url"]}
+                  style={{ width: 88, height: 34 }}
+                  onPress={(data) => {
+                    if (data.type !== "text") return;
+                    const link = parsePairingUrl(data.text);
+                    if (link.code) applyLink(link);
+                    else
+                      setSubmitError(
+                        localizeMobileString("Copy the complete pairing link from Core."),
+                      );
+                  }}
+                />
+              ) : null}
+            </View>
             <View
               collapsable={false}
               className={cn(
@@ -236,22 +341,41 @@ function PairingForm({
               <PairingInputRow
                 label="Address"
                 keyboardType="url"
-                placeholder="192.168.1.100:3773"
+                autoComplete="off"
+                placeholder={relay ? relay.host : "192.168.1.100:3773"}
                 value={hostInput}
-                onChangeText={handleHostChange}
+                editable={!connecting}
+                onBlur={finishLinkEdit}
+                onChangeText={(value) => handleInputChange("host", value)}
               />
               <View className="ml-4 border-t border-border-subtle" />
               <PairingInputRow
-                label="Code"
-                placeholder="Pairing code"
+                label="Pairing code"
+                placeholder={
+                  linkCode
+                    ? "Code added from link"
+                    : relay
+                      ? "请扫码或粘贴完整外网链接"
+                      : "One-time code"
+                }
                 returnKeyType="go"
+                secureTextEntry
+                textContentType="oneTimeCode"
+                editable={!connecting}
                 value={codeInput}
-                onChangeText={handleCodeChange}
-                onSubmitEditing={() => {
-                  if (!connectDisabled) void handleSubmit();
-                }}
+                onBlur={finishLinkEdit}
+                onChangeText={(value) => handleInputChange("code", value)}
+                onSubmitEditing={() => void handleSubmit()}
               />
             </View>
+            <Button
+              fullWidth
+              label={connecting ? "Connecting" : "Connect"}
+              tone="primary"
+              disabled={connectDisabled}
+              loading={connecting}
+              onPress={() => void handleSubmit()}
+            />
             <Text
               localize={false}
               accessibilityLiveRegion="polite"
@@ -261,9 +385,13 @@ function PairingForm({
               )}
             >
               {pairingConnectionError ??
-                localizeMobileString(
-                  "For machines on your local network or tailnet. The machine keeps its own provider credentials.",
-                )}
+                (relay
+                  ? fields.code && !relay.valid
+                    ? "请扫描「外网配对」生成的二维码。手机无法用局域网配对码直接连接外网。"
+                    : "外网连接会经过你的 Google 服务器。请核对上方地址。"
+                  : localizeMobileString(
+                      "Check the address before connecting. Use a trusted network and keep Core running on your computer.",
+                    ))}
             </Text>
           </View>
 
@@ -280,7 +408,9 @@ const SCAN_RETICLE_TOP = 36;
 const SCAN_RETICLE_RADIUS = 28;
 
 function PairingScanCard(props: {
+  readonly relay: boolean;
   readonly cameraActive: boolean;
+  readonly complete: boolean;
   readonly onScan: (result: { readonly data: string }) => void;
   readonly onScanPress: () => void;
 }) {
@@ -344,7 +474,7 @@ function PairingScanCard(props: {
           {props.cameraActive ? null : (
             <>
               <SymbolView
-                name="qrcode.viewfinder"
+                name={props.complete ? "checkmark.circle" : "qrcode.viewfinder"}
                 size={44}
                 tintColorClassName={light ? "accent-black/60" : "accent-white/70"}
                 type="monochrome"
@@ -353,13 +483,13 @@ function PairingScanCard(props: {
               <Text
                 className={cn("font-t3-medium text-sm", light ? "text-black/70" : "text-white/80")}
               >
-                Tap to scan
+                {props.complete ? "Scan again" : "Tap to scan"}
               </Text>
             </>
           )}
         </View>
         <Text className={cn("text-center text-sm", light ? "text-black/70" : "text-white/80")}>
-          Scan the code from t3 pair or desktop Connections settings
+          {props.relay ? "Mac → 外网配对" : "Scan a link from Settings → Sharing & access in Core"}
         </Text>
       </View>
     </Pressable>
@@ -411,7 +541,7 @@ function PairingInputRow({
       <Text
         accessibilityElementsHidden
         importantForAccessibility="no-hide-descendants"
-        className="w-20 text-base leading-[23px] text-foreground-muted"
+        className="w-24 text-base leading-[23px] text-foreground-muted"
       >
         {label}
       </Text>

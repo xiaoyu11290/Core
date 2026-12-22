@@ -61,10 +61,7 @@ export const make = (
   };
   return McpToolExposure.of({
     search: Effect.fn("McpToolExposure.search")(function* (providerSessionId, query) {
-      const terms = query
-        .toLowerCase()
-        .split(/[^a-z0-9_]+/u)
-        .filter(Boolean);
+      const terms = query.toLowerCase().match(/[a-z0-9_]+|\p{Script=Han}+/gu) ?? [];
       const found = tools()
         .filter((tool) => tool.name !== TOOL_SEARCH)
         .map((tool) => ({ tool, score: score(tool, terms) }))

@@ -90,6 +90,7 @@ const isPullRequestActivityVisibility = Schema.is(PullRequestActivityVisibility)
 const isWorkspaceSelections = Schema.is(WorkspaceSelections);
 const isPullRequestListPreferences = Schema.is(PullRequestListPreferences);
 const ThreadProject = Schema.Struct({
+  threadId: Schema.optionalKey(Schema.NonEmptyString),
   environmentId: Schema.NonEmptyString,
   projectId: Schema.NonEmptyString,
 });
@@ -107,6 +108,7 @@ export interface Preferences {
   readonly lightThemeId?: MobileThemeId;
   readonly darkThemeId?: MobileThemeId;
   readonly themeMode?: MobileThemeMode;
+  readonly interactionStyle?: "sakuga" | "classic";
   readonly androidNavigationStyle?: AndroidNavigationStyle;
   readonly baseFontSize?: number;
   readonly terminalFontSize?: number | null;
@@ -198,6 +200,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     lightThemeId?: MobileThemeId;
     darkThemeId?: MobileThemeId;
     themeMode?: MobileThemeMode;
+    interactionStyle?: "sakuga" | "classic";
     androidNavigationStyle?: AndroidNavigationStyle;
     baseFontSize?: number;
     terminalFontSize?: number | null;
@@ -274,6 +277,8 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   ) {
     preferences.darkThemeId = parsed.darkThemeId as MobileThemeId;
   }
+  if (parsed.interactionStyle === "classic" || parsed.interactionStyle === "sakuga")
+    preferences.interactionStyle = parsed.interactionStyle;
   if (
     parsed.themeMode === "system" ||
     parsed.themeMode === "light" ||

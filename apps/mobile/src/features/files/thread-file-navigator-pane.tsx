@@ -4,7 +4,7 @@ import { environmentSession } from "../../state/session";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { AppBar } from "../../components/ui/AppBar";
 import { ScreenContent } from "../../components/ui/ScreenContent";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { SheetPane } from "../../components/ui/SheetPane";
 
 import { useEnvironmentQuery } from "../../state/query";
@@ -14,16 +14,23 @@ import { FileTreeBrowser } from "./FileTreeBrowser";
 import { useFileTreeEntries } from "./useFileTreeEntries";
 import { preloadWorkspaceFileContents } from "./preload-workspace-file";
 
+export type FilePaneSearch = { readonly workspaceKey: string; readonly query: string };
 export function ThreadFileNavigatorPane(props: {
+  readonly resumeSearch?: FilePaneSearch | null;
+  readonly renderToolbar?: (input: {
+    value: string;
+    onChange: (value: string) => void;
+    refresh: () => void;
+  }) => ReactNode;
   readonly cwd: string;
   readonly environmentId: EnvironmentId;
   readonly projectName: string;
   readonly selectedPath: string | null;
-  readonly onSelectFile: (path: string) => void;
+  readonly onSelectFile: (path: string, search: FilePaneSearch) => void;
 }) {
   const workspaceKey = JSON.stringify([props.environmentId, props.cwd]);
   // The pane stays mounted across thread switches; a query only filters the workspace it was typed in.
-  const [search, setSearch] = useState({ workspaceKey, query: "" });
+  const [search, setSearch] = useState(props.resumeSearch ?? { workspaceKey, query: "" });
   const searchQuery = search.workspaceKey === workspaceKey ? search.query : "";
   const setSearchQuery = (query: string) => setSearch({ workspaceKey, query });
   const { themeAppearance: highlightTheme } = useAppearancePreferences();
@@ -53,6 +60,7 @@ export function ThreadFileNavigatorPane(props: {
   };
   const fileTree = (
     <FileTreeBrowser
+      embedded={!!props.renderToolbar}
       key={workspaceKey}
       revealSelection={entriesQuery.revealSelection}
       expandedPaths={entriesQuery.expandedPaths}
@@ -77,11 +85,22 @@ export function ThreadFileNavigatorPane(props: {
       onRefresh={entriesQuery.refresh}
       onSelectFile={(path) => {
         entriesQuery.selectPath(path);
-        props.onSelectFile(path);
+        props.onSelectFile(path, { workspaceKey, query: searchQuery });
       }}
     />
   );
 
+  if (props.renderToolbar)
+    return (
+      <>
+        {props.renderToolbar({
+          value: searchQuery,
+          onChange: setSearchQuery,
+          refresh: entriesQuery.refresh,
+        })}
+        {fileTree}
+      </>
+    );
   return (
     <SheetPane>
       <AppBar

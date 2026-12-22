@@ -1,7 +1,13 @@
-import type { ServerProviderSlashCommand, ServerProviderPlugin } from "@t3tools/contracts";
+import {
+  SHARED_PLUGIN_NAMES,
+  type EnvironmentId,
+  type ServerProviderSlashCommand,
+  type ServerProviderPlugin,
+} from "@t3tools/contracts";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import {
   PlusIcon,
+  PuzzleIcon,
   MonitorIcon,
   GoalIcon,
   LightbulbIcon,
@@ -40,9 +46,18 @@ import {
   showCaptureError,
   type AppshotTarget,
 } from "./CoreDraftTools";
+const sharedPluginKeywords = [
+  ...Object.keys(SHARED_PLUGIN_NAMES),
+  ...Object.values(SHARED_PLUGIN_NAMES),
+  "MCP 插件 文件 邮件 文档 日历 论文 地图 余票 模型",
+]
+  .join(" ")
+  .toLowerCase();
+const SharedPluginPicker = lazy(() => import("../plugins/SharedPluginPicker"));
 const DesignCanvas = lazy(() => import("./DesignCanvas"));
 
 export type DraftActions = {
+  environmentId: EnvironmentId;
   canvasKey?: string;
   commands: readonly ServerProviderSlashCommand[];
   skills: readonly { name: string; description?: string | undefined }[];
@@ -94,7 +109,7 @@ export function CoreAddMenu({
   const [target, setTarget] = useState<AppshotTarget | null>(null),
     [search, setSearch] = useState(false),
     [q, setQ] = useState(""),
-    [tool, setTool] = useState<"record" | "sketch" | null>(null);
+    [tool, setTool] = useState<"record" | "sketch" | "plugins" | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Cancel native capture results when this composer unmounts.
   useEffect(() => {
     live.current = true;
@@ -204,6 +219,15 @@ export function CoreAddMenu({
               placeholder={t("corePlugins.search")}
               onChange={(e) => setQ(e.target.value)}
             />
+          )}
+          {(!filter ||
+            t("corePlugins.shared").toLowerCase().includes(filter) ||
+            sharedPluginKeywords.includes(filter)) && (
+            <MenuItem onClick={() => setTool("plugins")}>
+              <PuzzleIcon />
+              {t("corePlugins.shared")}
+              <span className={detail}>{t("corePlugins.anyModel")}</span>
+            </MenuItem>
           )}
           {!search && (
             <MenuGroup>
@@ -346,6 +370,16 @@ export function CoreAddMenu({
         <Button type="button" size="xs" variant="outline" onClick={actions.executePlan}>
           {t("coreMenu.executePlan")}
         </Button>
+      )}
+      {tool === "plugins" && (
+        <Suspense fallback={null}>
+          <SharedPluginPicker
+            key={actions.environmentId}
+            environmentId={actions.environmentId}
+            close={() => setTool(null)}
+            insert={actions.insert}
+          />
+        </Suspense>
       )}
       {tool === "sketch" && (
         <Suspense fallback={null}>

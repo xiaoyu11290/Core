@@ -1,3 +1,4 @@
+import { useReviewTask } from "./useReviewTask";
 import { formatMobileMessage } from "../../i18n/mobileDisplayStrings";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { AsyncResult } from "effect/reactivity";
@@ -353,10 +354,15 @@ export function ReviewSheet(props: ReviewSheetProps) {
   const insets = useSafeAreaInsets();
   const { themeAppearance: selectedTheme } = useAppearancePreferences();
   const { environmentId, threadId } = props.route.params;
+  const projectTaskThreadId = useReviewTask(environmentId, threadId);
   const environment = useEnvironmentPresentation(environmentId);
   const retryEnvironment = useRetryEnvironment();
   const isEnvironmentReady = environment.presentation?.connection.phase === "connected";
-  const { draftMessage, draftContext } = useThreadDraftForThread({ environmentId, threadId });
+  const { draftMessage, draftContext } = useThreadDraftForThread({
+    environmentId,
+    threadId,
+    projectTaskThreadId,
+  });
   const reviewCache = useReviewCacheForThread({ environmentId, threadId });
   const { selectedThreadCwd } = useSelectedThreadWorktree();
   const topContentInset = useContentTopInset();

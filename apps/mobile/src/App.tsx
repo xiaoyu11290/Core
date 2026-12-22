@@ -5,6 +5,7 @@ import * as Linking from "expo-linking";
 import * as SplashScreen from "expo-splash-screen";
 import { requireNativeModule } from "expo";
 import { useEffect, useRef, useState } from "react";
+import { pruneExpiredAttachmentDownloads } from "./lib/attachmentDownload";
 import { Platform, StatusBar } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
@@ -269,6 +270,12 @@ export default function App() {
 function AppContent() {
   const { themeAppearance } = useAppearancePreferences();
   const navigationTheme = useMobileNavigationTheme();
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Sweep expired share handoffs only after the first interactive screen.
+  useEffect(() => {
+    const handle = requestIdleCallback(() => void pruneExpiredAttachmentDownloads());
+    return () => cancelIdleCallback(handle);
+  }, []);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- matches the Android navigation bar to the app theme, as StatusBar does for the status bar
   useEffect(() => {

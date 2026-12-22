@@ -30,6 +30,14 @@ const DEFAULT_APPROVAL_OPTIONS: ReadonlyArray<ProviderApprovalOption> = [
   { decision: "decline", label: "Decline" },
 ];
 
+const approvalLabels = {
+  command: "Run command",
+  "file-read": "Read files",
+  "file-change": "File change",
+  permission: "Permission request",
+  "mcp-elicitation": "App access request",
+} as const;
+
 export function PendingApprovalCard(props: PendingApprovalCardProps) {
   const options: ReadonlyArray<ProviderApprovalOption> =
     props.approval.options ?? DEFAULT_APPROVAL_OPTIONS;
@@ -42,8 +50,11 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
       <Text className="font-t3-bold text-2xs uppercase tracking-[1.1px] text-foreground-secondary">
         Approval needed
       </Text>
-      <Text localize={false} className="font-t3-bold text-lg text-foreground">
-        {props.approval.appName ?? props.approval.requestKind}
+      <Text
+        localize={props.approval.appName == null}
+        className="font-t3-bold text-lg text-foreground"
+      >
+        {props.approval.appName ?? approvalLabels[props.approval.requestKind]}
       </Text>
       {props.approval.detail ? (
         <Text

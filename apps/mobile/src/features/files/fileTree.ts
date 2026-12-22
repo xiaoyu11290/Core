@@ -96,6 +96,7 @@ function flattenNode(
   depth: number,
   expanded: ReadonlySet<string>,
   searchResultPaths: ReadonlySet<string> | null,
+  collapsedResults: ReadonlySet<string> | undefined,
 ): boolean {
   const isSearching = searchResultPaths !== null;
   const matches = searchResultPaths?.has(node.path) ?? false;
@@ -105,7 +106,7 @@ function flattenNode(
 
   if (node.kind === "directory" && (expanded.has(node.path) || isSearching)) {
     for (const child of node.children) {
-      if (flattenNode(output, child, depth + 1, expanded, searchResultPaths)) {
+      if (flattenNode(output, child, depth + 1, expanded, searchResultPaths, collapsedResults)) {
         descendantMatches = true;
       }
     }
@@ -117,6 +118,8 @@ function flattenNode(
     return false;
   }
 
+  if (isSearching && descendantMatches && collapsedResults?.has(node.path))
+    output.length = start + 1;
   return matches || descendantMatches;
 }
 
@@ -125,10 +128,18 @@ export function flattenFileTree(input: {
   readonly expanded: ReadonlySet<string>;
   // Null restores normal directory expansion; an empty set is a search with no results.
   readonly searchResultPaths?: ReadonlySet<string> | null;
+  readonly collapsedResults?: ReadonlySet<string> | undefined;
 }): ReadonlyArray<VisibleFileTreeNode> {
   const output: VisibleFileTreeNode[] = [];
   for (const node of input.nodes) {
-    flattenNode(output, node, 0, input.expanded, input.searchResultPaths ?? null);
+    flattenNode(
+      output,
+      node,
+      0,
+      input.expanded,
+      input.searchResultPaths ?? null,
+      input.collapsedResults,
+    );
   }
   return output;
 }

@@ -1,4 +1,7 @@
 import { formatMobileMessage } from "../../i18n/mobileDisplayStrings";
+import { coreProjectMainThreadId } from "@t3tools/contracts";
+import { coreMainTitle } from "../core/coreWorkspaceModel";
+import { corePhone } from "../core/corePhone";
 import { localizeMobileString } from "../../i18n/mobileStrings";
 import * as Dialog from "../../components/ui/Dialog";
 import type { ThreadRowProviderInstance } from "./thread-provider-instance";
@@ -798,9 +801,13 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       : workingLabel) ?? (isUnread ? DONE_STATUS_LABEL : undefined);
   const recede = shouldRecedeThreadRow({ status, selected });
   const isRegeneratingTitle = thread.titleRegeneration != null;
+  const displayTitle =
+    corePhone && props.project && thread.id === coreProjectMainThreadId(thread.projectId)
+      ? coreMainTitle(thread.title, props.project.title)
+      : thread.title;
   const timeLabel = props.timeLabel;
   const rowAccessibilityLabel = threadListV2RowAccessibilityLabel({
-    title: thread.title,
+    title: displayTitle,
     variant,
     woke: showsWoke,
     // Working and waiting rows show only an icon and a duration, so name them for speech.
@@ -1239,7 +1246,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
               : undefined
           }
         >
-          {thread.title}
+          {displayTitle}
         </Text>
         <View className="flex-row items-center gap-1.5" style={{ minHeight: titleLineHeight }}>
           {props.hasQueuedMessages ? <QueuedMessageIcon selected={selected} /> : null}
@@ -1550,7 +1557,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
               )}
               numberOfLines={1}
             >
-              {thread.title}
+              {displayTitle}
             </Text>
             {providerNameLabel ? (
               <Text
@@ -1621,7 +1628,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         secondaryAction={secondaryAction}
         resetKey={`${thread.environmentId}:${thread.id}:${variant}:${snoozedRow}:${thread.settledAt}:${thread.unsettledAt}:${thread.snoozedUntil}:${thread.pinnedAt}`}
         simultaneousWith={props.simultaneousSwipeGesture}
-        threadTitle={thread.title}
+        threadTitle={displayTitle}
       >
         {(close) => (
           <Menu

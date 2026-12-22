@@ -61,8 +61,11 @@ export function AppBar(props: AppBarProps) {
     },
   );
   const listBeside = layout.usesSplitView && props.onBackToList !== undefined && !threadBelow;
+  const showListButton = props.showListButton && !layout.usesSplitView && !threadBelow;
   const rootBack =
-    !layout.usesSplitView && props.onBackToList && navigation?.canGoBack() === false
+    !layout.usesSplitView &&
+    props.onBackToList &&
+    (showListButton || navigation?.canGoBack() === false)
       ? props.onBackToList
       : props.guardBack && props.onBack
         ? props.onBack
@@ -113,6 +116,7 @@ export function AppBar(props: AppBarProps) {
             props.onClose === undefined &&
             splitBack === null &&
             !listBeside &&
+            !showListButton &&
             !(props.guardBack && props.onBack),
           ...(props.guardBack ? { gestureEnabled: false } : undefined),
           title: props.title,
@@ -183,8 +187,9 @@ export function AppBar(props: AppBarProps) {
         <Toolbar placement="left">
           {rootBack ? (
             <ScreenHeaderButton
-              accessibilityLabel={localizeMobileString("Back")}
-              icon="chevron.left"
+              accessibilityLabel={showListButton ? "选择项目与会话" : localizeMobileString("Back")}
+              icon={showListButton ? "line.3.horizontal" : "chevron.left"}
+              hidesSharedBackground={!!props.showListButton}
               onPress={rootBack}
               separateBackground
             />
@@ -231,6 +236,7 @@ export function AppBar(props: AppBarProps) {
                 key={action.accessibilityLabel}
                 {...action}
                 icon={iosIcon(action.icon)}
+                hidesSharedBackground={!!props.showListButton}
                 separateBackground={action.separateBackground ?? true}
               />
             ),

@@ -138,9 +138,12 @@ const nodeBinDirOf = (nodePath: string): string => {
   return lastSlash > 0 ? nodePath.slice(0, lastSlash) : "/usr/bin";
 };
 
-const backendChildEnvPatch = (): Record<string, string | undefined> => ({
+const backendChildEnvPatch = (
+  profile: "personal" | "local-only",
+): Record<string, string | undefined> => ({
   ...Object.fromEntries(DESKTOP_BACKEND_ENV_NAMES.map((name) => [name, undefined])),
-  CORE_DESKTOP_LOCAL_ONLY: "1",
+  CORE_DESKTOP_POLICY: profile === "personal" ? "personal" : undefined,
+  CORE_DESKTOP_LOCAL_ONLY: profile === "local-only" ? "1" : undefined,
 });
 
 const getWslEnvEntryName = (entry: string): string => {
@@ -605,7 +608,7 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
       entryPath: environment.backendEntryPath,
       cwd: environment.backendCwd,
       env: {
-        ...backendChildEnvPatch(),
+        ...backendChildEnvPatch("personal"),
         CORE_HOME: environment.baseDir,
         ELECTRON_RUN_AS_NODE: "1",
         T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING: "1",
@@ -731,7 +734,7 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
     cwd: environment.backendCwd,
     env: {
       ...parentEnvWithoutT3Home,
-      ...backendChildEnvPatch(),
+      ...backendChildEnvPatch("local-only"),
       ...forwardedEnv,
       ...(wslEnv !== undefined ? { WSLENV: wslEnv } : {}),
     },

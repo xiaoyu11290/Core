@@ -2,6 +2,10 @@ import { useEffect, useState } from "react";
 import { useNavigation, useNavigationState } from "@react-navigation/native";
 import { BackHandler, Keyboard } from "react-native";
 
+import { useAtomSet } from "@effect/atom-react";
+import { useHardwareBack } from "../../../lib/backHandler";
+import { CoreBack } from "../../core/CoreWorkspace";
+import { allChatsAtom, corePhone } from "../../core/corePhone";
 import { AppBar } from "../../../components/ui/AppBar";
 import { useWorkspaceConnectionState } from "../../../state/workspace";
 import { useHardwareKeyboardCommand } from "../../keyboard/hardwareKeyboardCommands";
@@ -37,6 +41,14 @@ export function WorkspaceListHeader(props: WorkspaceListHeaderProps) {
     Keyboard.dismiss();
   };
 
+  const setAllChats = useAtomSet(allChatsAtom);
+  const backToProject = () => {
+    closeSearch();
+    setAllChats(false);
+    return true;
+  };
+  useHardwareBack(corePhone && listFocused && !searching, backToProject);
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to BackHandler while searching to close search on Android back
   useEffect(() => {
     if (!searching || !listFocused) return;
@@ -58,12 +70,16 @@ export function WorkspaceListHeader(props: WorkspaceListHeaderProps) {
 
   return (
     <AppBar
-      title="T3 Code"
+      title={corePhone ? "所有会话" : "T3 Code"}
       titleContent={
-        <WorkspaceBrandTitle
-          accessibilityLabel={props.accessibilityLabel}
-          onOpenEnvironments={props.onOpenEnvironments}
-        />
+        corePhone ? (
+          <CoreBack onPress={backToProject} />
+        ) : (
+          <WorkspaceBrandTitle
+            accessibilityLabel={props.accessibilityLabel}
+            onOpenEnvironments={props.onOpenEnvironments}
+          />
+        )
       }
       search={{
         value: search.value,

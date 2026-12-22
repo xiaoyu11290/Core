@@ -235,6 +235,17 @@ import {
   ProviderAccountsValidateInput,
   ProviderAccountsValidateResult,
 } from "./providerAccounts.ts";
+import {
+  SharedPluginAuthorization,
+  SharedPluginAuthorizeInput,
+  SharedPluginCatalog,
+  SharedPluginConfigureInput,
+  SharedPluginError,
+  SharedPluginResult,
+  SharedPluginSearchInput,
+  SharedPluginInspect,
+  SharedPluginTools,
+} from "./sharedPlugins.ts";
 import { ProviderInstanceId, ProviderInstanceMutation } from "./providerInstance.ts";
 import {
   GuestShareCreateError,
@@ -542,6 +553,11 @@ export const WS_METHODS = {
   providerAccountsSubmitSignInCode: "provider.accounts.submitSignInCode",
   providerAccountsCancelSignIn: "provider.accounts.cancelSignIn",
   providerAccountsAdd: "provider.accounts.add",
+  sharedPluginsList: "sharedPlugins.list",
+  sharedPluginsAuthorize: "sharedPlugins.authorize",
+  sharedPluginsConfigure: "sharedPlugins.configure",
+  sharedPluginsSearch: "sharedPlugins.search",
+  sharedPluginsInspect: "sharedPlugins.inspect",
   providerAccountsValidate: "provider.accounts.validate",
   providerAccountsUpdate: "provider.accounts.update",
   providerAccountsRemove: "provider.accounts.remove",
@@ -881,6 +897,33 @@ const WsProviderAuthSubscribeRpc = Rpc.make(WS_METHODS.providerAuthSubscribe, {
   success: ProviderAuthState,
   error: ProviderSetupRpcError,
   stream: true,
+});
+
+const sharedPluginRpcError = Schema.Union([SharedPluginError, EnvironmentAuthorizationError]);
+const WsSharedPluginsListRpc = Rpc.make(WS_METHODS.sharedPluginsList, {
+  payload: Schema.Struct({}),
+  success: SharedPluginCatalog,
+  error: sharedPluginRpcError,
+});
+const WsSharedPluginsAuthorizeRpc = Rpc.make(WS_METHODS.sharedPluginsAuthorize, {
+  payload: SharedPluginAuthorizeInput,
+  success: SharedPluginAuthorization,
+  error: sharedPluginRpcError,
+});
+const WsSharedPluginsConfigureRpc = Rpc.make(WS_METHODS.sharedPluginsConfigure, {
+  payload: SharedPluginConfigureInput,
+  success: SharedPluginCatalog,
+  error: sharedPluginRpcError,
+});
+const WsSharedPluginsInspectRpc = Rpc.make(WS_METHODS.sharedPluginsInspect, {
+  payload: SharedPluginInspect,
+  success: SharedPluginTools,
+  error: sharedPluginRpcError,
+});
+const WsSharedPluginsSearchRpc = Rpc.make(WS_METHODS.sharedPluginsSearch, {
+  payload: SharedPluginSearchInput,
+  success: Schema.Array(SharedPluginResult),
+  error: sharedPluginRpcError,
 });
 
 const ProviderAccountsRpcError = Schema.Union([
@@ -2469,6 +2512,11 @@ export const WsRpcGroup = RpcGroup.make(
   WsProviderAccountsSubmitSignInCodeRpc,
   WsProviderAccountsCancelSignInRpc,
   WsProviderAccountsAddRpc,
+  WsSharedPluginsListRpc,
+  WsSharedPluginsAuthorizeRpc,
+  WsSharedPluginsConfigureRpc,
+  WsSharedPluginsSearchRpc,
+  WsSharedPluginsInspectRpc,
   WsProviderAccountsValidateRpc,
   WsProviderAccountsUpdateRpc,
   WsProviderAccountsRemoveRpc,

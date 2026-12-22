@@ -17,7 +17,11 @@ vi.mock("../settings/appearance/AppearancePreferencesProvider", () => ({
   useAppearancePreferences: () => ({ themeAppearance: "dark" }),
 }));
 vi.mock("./preload-workspace-file", () => ({ preloadWorkspaceFileContents: () => {} }));
-vi.mock("./FileTreeBrowser", () => ({ FileTreeBrowser: () => null }));
+vi.mock("./FileTreeBrowser", () => ({
+  FileTreeBrowser: ({ onSelectFile }: { onSelectFile: (path: string) => void }) => (
+    <button onClick={() => onSelectFile("alpha.pdf")}>alpha.pdf</button>
+  ),
+}));
 vi.mock("./useFileTreeEntries", () => ({
   useFileTreeEntries: (input: { cwd: string | null; searchQuery: string }) => {
     queries.push({ cwd: input.cwd, searchQuery: input.searchQuery });
@@ -39,21 +43,25 @@ vi.mock("../../components/ui/AppBar", () => ({
   ),
 }));
 
-import { ThreadFileNavigatorPane } from "./thread-file-navigator-pane";
+import { type FilePaneSearch, ThreadFileNavigatorPane } from "./thread-file-navigator-pane";
 
-it("starts unfiltered when the mounted pane switches to another workspace", () => {
+it("restores the file search after a preview only in its original workspace", () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const container = document.body.appendChild(document.createElement("div"));
   const root = createRoot(container);
+  let returning: FilePaneSearch | null = null;
   const render = (cwd: string) =>
     act(() =>
       root.render(
         <ThreadFileNavigatorPane
           cwd={cwd}
+          resumeSearch={returning}
           environmentId={EnvironmentId.make("env")}
           projectName="Files"
           selectedPath={null}
-          onSelectFile={() => {}}
+          onSelectFile={(_path, search) => {
+            returning = search;
+          }}
         />,
       ),
     );
@@ -68,6 +76,12 @@ it("starts unfiltered when the mounted pane switches to another workspace", () =
       input.dispatchEvent(new Event("input", { bubbles: true }));
     });
     expect(queries.at(-1)).toEqual({ cwd: "/first", searchQuery: "alpha" });
+
+    act(() => container.querySelector("button")!.click());
+    act(() => root.render(null));
+    render("/first");
+    expect(queries.at(-1)).toEqual({ cwd: "/first", searchQuery: "alpha" });
+    expect(container.querySelector("input")!.value).toBe("alpha");
 
     render("/second");
     expect(queries.at(-1)).toEqual({ cwd: "/second", searchQuery: "" });

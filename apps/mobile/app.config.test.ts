@@ -8,7 +8,18 @@ import assetLinks from "../web/public/.well-known/assetlinks.json";
 vi.mock("../../scripts/lib/public-config.ts", () => ({
   loadRepoEnv: () =>
     Object.fromEntries(
-      ["APP_VARIANT", "T3CODE_MOBILE_VERSION", "T3CODE_MOBILE_VERSION_CODE"]
+      [
+        "APP_VARIANT",
+        "T3CODE_MOBILE_VERSION",
+        "T3CODE_MOBILE_VERSION_CODE",
+        "T3CODE_IOS_PERSONAL_TEAM",
+        "T3CODE_ANDROID_PERSONAL",
+        "T3CODE_ANDROID_GOOGLE_SERVICES_FILE",
+        "T3CODE_IOS_PERSONAL_TEAM_ID",
+        "T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID",
+        "T3CODE_RELAY_URL",
+        "EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY",
+      ]
         .filter((key) => process.env[key] !== undefined)
         .map((key) => [key, process.env[key]]),
     ),
@@ -41,8 +52,8 @@ it.each([
   expect(config.plugins).toContainEqual(["./plugins/withAppLocale.cjs", { locale: undefined }]);
   expect(config.ios?.infoPlist).toMatchObject({
     NSLocalNetworkUsageDescription:
-      "Allow T3 Code to connect to T3 Code servers on your local network or tailnet.",
-    NSPhotoLibraryAddUsageDescription: "Allow T3 Code to save images to your photo library.",
+      "Allow Core to connect to Core servers on your local network or tailnet.",
+    NSPhotoLibraryAddUsageDescription: "Allow Core to save images to your photo library.",
   });
   expect(config.version).toBe("2.3.0");
   expect(config.android?.versionCode).toBe(1);
@@ -70,8 +81,8 @@ it("keeps the community identity and Chinese defaults separate from official var
   expect(process.env.EXPO_PUBLIC_APP_LOCALE).toBe("zh-CN");
   expect(config.plugins).toContainEqual(["./plugins/withAppLocale.cjs", { locale: "zh-CN" }]);
   expect(config.ios?.infoPlist).toMatchObject({
-    NSLocalNetworkUsageDescription: "允许 T3 Code 连接本地网络或 tailnet 中的 T3 Code 服务器。",
-    NSPhotoLibraryAddUsageDescription: "允许 T3 Code 将图片保存到照片图库。",
+    NSLocalNetworkUsageDescription: "允许 Core 连接本地网络或 tailnet 中的 Core 服务器。",
+    NSPhotoLibraryAddUsageDescription: "允许 Core 将图片保存到照片图库。",
   });
 });
 
@@ -93,7 +104,55 @@ it("passes an explicit locale to native UI without changing the app identity", a
   expect(config.android?.package).toBe("com.t3tools.t3code.dev");
   expect(config.plugins).toContainEqual(["./plugins/withAppLocale.cjs", { locale: "zh-CN" }]);
   expect(config.ios?.infoPlist).toMatchObject({
-    NSLocalNetworkUsageDescription: "允许 T3 Code 连接本地网络或 tailnet 中的 T3 Code 服务器。",
-    NSPhotoLibraryAddUsageDescription: "允许 T3 Code 将图片保存到照片图库。",
+    NSLocalNetworkUsageDescription: "允许 Core 连接本地网络或 tailnet 中的 Core 服务器。",
+    NSPhotoLibraryAddUsageDescription: "允许 Core 将图片保存到照片图库。",
   });
+});
+
+it("keeps personal iPhone releases independent of hosted accounts, updates and signing", async () => {
+  vi.stubEnv("T3CODE_IOS_PERSONAL_TEAM", "1");
+  vi.stubEnv("T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID", "com.example.core.iphone");
+  vi.stubEnv("T3CODE_RELAY_URL", "https://relay.example.com");
+  vi.stubEnv("EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY", "example");
+  const config = await loadConfig("production");
+  expect(config.ios?.bundleIdentifier).toBe("com.example.core.iphone");
+  expect(config.ios?.appleTeamId).toBeUndefined();
+  expect(config.ios?.entitlements).toBeUndefined();
+  expect(config.ios?.associatedDomains).toBeUndefined();
+  expect(config.updates).toEqual({ enabled: false, checkAutomatically: "NEVER" });
+  expect(config.extra?.eas?.projectId).toBeUndefined();
+  expect(config.extra?.relay.url).toBeNull();
+  expect(config.extra?.clerk.publishableKey).toBeNull();
+  expect(config.scheme).toBe("coremobile");
+  expect(config.ios?.infoPlist?.CFBundleLocalizations).toContain("zh-Hans");
+  expect(config.ios?.infoPlist?.NSAppTransportSecurity).toMatchObject({
+    NSAllowsLocalNetworking: true,
+    NSAllowsArbitraryLoads: false,
+  });
+  vi.stubEnv("T3CODE_IOS_PERSONAL_TEAM_ID", "EXAMPLETEA");
+  expect((await loadConfig("production")).ios?.appleTeamId).toBe("EXAMPLETEA");
+});
+
+it("packages Core for Android without inheriting a store identity, OTA channel or cloud accounts", async () => {
+  vi.stubEnv("T3CODE_ANDROID_PERSONAL", "1");
+  vi.stubEnv("T3CODE_ANDROID_GOOGLE_SERVICES_FILE", "./official.json");
+  vi.stubEnv("T3CODE_RELAY_URL", "https://relay.example.com");
+  vi.stubEnv("EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY", "example");
+  const config = await loadConfig("production");
+  expect(config.android?.package).toBe("app.coreworkbench.mobile");
+  expect(config.android?.versionCode).toBe(130);
+  expect(config.version).toBe("1.3.0");
+  expect(config.android?.googleServicesFile).toBeUndefined();
+  expect(config.android?.intentFilters ?? []).toHaveLength(0);
+  expect(config.updates).toEqual({ enabled: false, checkAutomatically: "NEVER" });
+  expect(config.scheme).toBe("coremobile");
+  expect(config.extra?.androidPersonalBuild).toBe(true);
+  expect(config.extra?.iosPersonalTeamBuild).toBe(false);
+  expect(config.extra?.eas?.projectId).toBeUndefined();
+  expect(config.extra?.clerk.publishableKey).toBeNull();
+  expect(config.extra?.relay.url).toBeNull();
+  expect(process.env.EXPO_PUBLIC_APP_LOCALE).toBe("zh-CN");
+  vi.stubEnv("T3CODE_MOBILE_VERSION_CODE", "131");
+  expect((await loadConfig("production")).android?.versionCode).toBe(131);
+  expect((await loadConfig("community")).android?.package).toBe("com.zhiweixiao.t3code.zhcn");
 });

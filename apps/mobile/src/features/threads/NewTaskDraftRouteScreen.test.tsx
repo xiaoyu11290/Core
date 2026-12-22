@@ -47,6 +47,9 @@ function useSnapshot(): Snapshot {
   return useSyncExternalStore(harness.subscribe, () => harness.state.snapshot!);
 }
 
+vi.mock("expo-constants", () => ({
+  default: { expoConfig: { extra: { iosPersonalTeamBuild: true } } },
+}));
 vi.mock("react-native", () => ({
   View: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }));

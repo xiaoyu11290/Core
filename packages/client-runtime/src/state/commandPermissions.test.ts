@@ -170,6 +170,11 @@ describe("command permissions", () => {
   );
 
   it.effect.each([
+    { method: WS_METHODS.sharedPluginsList, scope: AuthProvidersManageScope },
+    { method: WS_METHODS.sharedPluginsAuthorize, scope: AuthProvidersManageScope },
+    { method: WS_METHODS.sharedPluginsConfigure, scope: AuthProvidersManageScope },
+    { method: WS_METHODS.sharedPluginsSearch, scope: AuthProvidersManageScope },
+    { method: WS_METHODS.sharedPluginsInspect, scope: AuthProvidersManageScope },
     { method: WS_METHODS.serverRunStorageCleanup, scope: AuthSettingsWriteScope },
     { method: WS_METHODS.serverReclaimDatabaseSpace, scope: AuthEnvironmentMaintainScope },
   ])("requires the destination $scope grant for $method", ({ method, scope }) =>

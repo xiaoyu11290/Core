@@ -531,6 +531,29 @@ describe("DesktopUpdates", () => {
   };
   const github = { provider: "github", owner: "xiaoyu11290", repo: "Core" } as const;
 
+  it.effect.each(["darwin", "win32"] as const)(
+    "ignores the misnumbered Core 4.0.0 release on %s",
+    (platform) => {
+      const harness = makeHarness({
+        ...mirrored,
+        platform,
+        appVersion: "0.4.2",
+        checkForUpdates: Effect.sync(() => harness.emit("update-available", { version: "4.0.0" })),
+      });
+      return Effect.scoped(
+        Effect.gen(function* () {
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          yield* updates.configure;
+          yield* updates.check("menu");
+          assert.isNull((yield* updates.getState).availableVersion);
+          harness.emit("update-available", { version: "0.4.3" });
+          yield* flushCallbacks;
+          assert.equal((yield* updates.getState).availableVersion, "0.4.3");
+        }),
+      ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+    },
+  );
+
   it.effect.each([true, false])(
     "keeps Mac installation manual when DMG availability is %s",
     (accessible) => {

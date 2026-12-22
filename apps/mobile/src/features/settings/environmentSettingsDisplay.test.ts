@@ -10,6 +10,7 @@ import * as Option from "effect/Option";
 import { expect, it } from "vite-plus/test";
 import {
   environmentRouteDisplay,
+  environmentRowAddress,
   environmentUpdateConfirmation,
   environmentMaintenanceFailure,
   environmentProviderVersion,
@@ -17,13 +18,13 @@ import {
 } from "./environmentSettingsDisplay";
 import { formatMobileMessage } from "../../i18n/mobileDisplayStrings";
 
-function route(url: string, learned = false): ConnectionRoute {
+function route(url: string, learned = false, connectionId = "same-id"): ConnectionRoute {
   const environmentId = EnvironmentId.make("Settings");
   return {
-    target: new BearerConnectionTarget({ environmentId, label: "Open", connectionId: "same-id" }),
+    target: new BearerConnectionTarget({ environmentId, label: "Open", connectionId }),
     profile: Option.some(
       new BearerConnectionProfile({
-        connectionId: "same-id",
+        connectionId,
         environmentId,
         label: "Open",
         httpBaseUrl: url,
@@ -39,6 +40,13 @@ it("localizes route copy while preserving addresses, hostnames, ordering and rem
   expect(connectionRouteKind(source)).toBe("public");
   const snapshot = JSON.stringify(source);
   const identity = connectionRouteId(source.target);
+  const primary = route("http://192.168.50.2:3773/", false, "primary");
+  const saved = "http://192.168.50.2:3773/";
+  expect(environmentRowAddress(saved, [primary, source], source.target)).toBe(
+    "https://Settings.example.com/path/{0}/$&",
+  );
+  expect(environmentRowAddress(saved, [primary, source], null)).toBe(saved);
+  expect(environmentRowAddress(saved, [primary], source.target)).toBe(saved);
   for (const locale of ["en", "zh-CN"] as const) {
     const display = environmentRouteDisplay(source, 2, 3, true, locale);
     expect(display.label).toBe("settings.example.com");

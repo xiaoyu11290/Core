@@ -1,5 +1,8 @@
 import { localizeMobileString } from "../../i18n/mobileStrings";
 import { NativeComposerCompanions } from "./NativeComposerCompanions";
+import { corePhone } from "../core/corePhone";
+import { conversationRoot } from "../core/coreWorkspaceModel";
+
 import type { CompanionRun } from "@t3tools/client-runtime/composer-companions";
 import { useSidebarWorkspaceTabs } from "../layout/workspace/useSystemWorkspaceTabBar";
 import { Button } from "../../components/ui/Button";
@@ -411,7 +414,7 @@ function ComposerSurface(props: {
   readonly style: ViewStyle;
   readonly animateLayout?: boolean;
 }) {
-  const colors = useUniwindTheme();
+  const { themeVariables: colors } = useAppearancePreferences();
   const targetBorderRadius =
     typeof props.style.borderRadius === "number" ? props.style.borderRadius : 0;
   const shouldAnimate = props.animateLayout !== false && Platform.OS !== "android";
@@ -472,6 +475,9 @@ export const THREAD_COMPOSER_BOTTOM_GUTTER = 6;
 
 export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps) {
   const project = useProject(scopeProjectRef(props.environmentId, props.selectedThread.projectId));
+  const rootThreadId = !props.isDraft
+    ? conversationRoot(props.selectedThread, props.serverConfig)
+    : undefined;
   const { themeVariables: materialTheme } = useAppearancePreferences();
   const composerPanel = materialTheme["--color-composer-panel"];
   const navigation = useNavigation();
@@ -988,22 +994,18 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
           />
         ) : null}
 
-        <NativeComposerCompanions
-          key={composerOwnerKey}
-          thread={props.selectedThread}
-          isRoot={
-            !props.isDraft &&
-            props.serverConfig?.settings.projectCoordinators?.[props.selectedThread.projectId]
-              ?.enabled === true &&
-            props.serverConfig.settings.projectCoordinators[props.selectedThread.projectId]
-              ?.rootThreadId === props.selectedThread.id
-          }
-          run={props.companionRun ?? null}
-          working={props.activeThreadBusy}
-          waiting={props.companionWaiting ?? false}
-          providers={props.serverConfig?.providers}
-          reported={props.reportedModelSelection}
-        />
+        {!corePhone ? (
+          <NativeComposerCompanions
+            key={composerOwnerKey}
+            thread={props.selectedThread}
+            isRoot={rootThreadId === props.selectedThread.id}
+            run={props.companionRun ?? null}
+            working={props.activeThreadBusy}
+            waiting={props.companionWaiting ?? false}
+            providers={props.serverConfig?.providers}
+            reported={props.reportedModelSelection}
+          />
+        ) : null}
         <ComposerSurface
           animateLayout={false}
           style={{

@@ -2,7 +2,9 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   fileRoutePathSegments,
+  workspaceMediaSymbol,
   isAudioPreviewFile,
+  autoPreviewWorkspaceDocument,
   isMarkdownPreviewFile,
   needsWorkspaceFileContents,
   resolveFileLinkPath,
@@ -56,7 +58,32 @@ describe("resolveWorkspaceRelativeFilePath", () => {
 describe("needsWorkspaceFileContents", () => {
   it("reads a text file while its metadata is still pending, but not a directory", () => {
     const input = { relativePath: "package.json", activeMode: "source" } as const;
+    expect(workspaceMediaSymbol("演示#1.PPTX")).toBe("rectangle.on.rectangle.angled");
+    expect(workspaceMediaSymbol("企划/附件?表格.xls")).toBe("tablecells");
+    expect(workspaceMediaSymbol("记录.docx")).toBe("doc.text");
+    expect(workspaceMediaSymbol("录音 #2.wav")).toBe("waveform");
+    expect(workspaceMediaSymbol("文档.docx/content.ts")).toBeNull();
+    expect(autoPreviewWorkspaceDocument("演示#1.PPTX", 40, true)).toBe(true);
+    expect(autoPreviewWorkspaceDocument("演示#1.PPTX", 40, false)).toBe(false);
+    expect(autoPreviewWorkspaceDocument("演示#1.PPTX", 33 * 1024 * 1024, true)).toBe(false);
+    expect(autoPreviewWorkspaceDocument("投标.zip", 40, true)).toBe(false);
+    expect(autoPreviewWorkspaceDocument("文稿.doc", undefined, true)).toBe(true);
     expect(needsWorkspaceFileContents({ ...input, metadataKind: undefined })).toBe(true);
+    for (const relativePath of [
+      "演示#1.PPTX",
+      "报告.ppt",
+      "表格.xlsx",
+      "docs/a.docx",
+      "打包.zip",
+      "参考.key",
+    ]) {
+      expect(needsWorkspaceFileContents({ ...input, relativePath, metadataKind: undefined })).toBe(
+        false,
+      );
+      expect(
+        needsWorkspaceFileContents({ activeMode: "preview", relativePath, metadataKind: "file" }),
+      ).toBe(false);
+    }
     expect(needsWorkspaceFileContents({ ...input, metadataKind: "directory" })).toBe(false);
   });
 });

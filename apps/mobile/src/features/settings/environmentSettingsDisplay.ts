@@ -1,5 +1,6 @@
 import {
   connectionRouteAddress,
+  connectionRouteId,
   connectionRouteKind,
   connectionRouteLabel,
   isLearned,
@@ -9,6 +10,17 @@ import {
 import type { ServerProvider, ServerProviderUpdateState } from "@t3tools/contracts";
 import { formatMobileMessage } from "../../i18n/mobileDisplayStrings";
 import { localizeMobileString, MOBILE_LOCALE, type MobileLocale } from "../../i18n/mobileStrings";
+
+export function environmentRowAddress(
+  primary: string,
+  routes: readonly ConnectionRoute[],
+  active: ConnectionRoute["target"] | null,
+) {
+  if (!active) return primary;
+  const id = connectionRouteId(active);
+  const route = routes.find((candidate) => connectionRouteId(candidate.target) === id);
+  return route ? (connectionRouteAddress(route) ?? primary) : primary;
+}
 
 export function environmentRouteDisplay(
   route: ConnectionRoute,

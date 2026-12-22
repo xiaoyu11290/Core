@@ -100,6 +100,9 @@ it.effect(
         }
         assert.isUndefined(guard({ name: "mcp__t3-code__delegate_task" }));
         assert.isUndefined(guard({ name: "mcp__t3-code__t3_thread_send" }));
+        for (const tool of ["t3_plugin_search", "t3_plugin_tools", "t3_plugin_call"]) {
+          assert.isUndefined(guard({ name: "mcp__t3-code__" + tool }));
+        }
         assert.equal(
           guard({ name: "mcp__t3-code__t3_project_review" }) === undefined,
           "coreProjectMain" in policy,

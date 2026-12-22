@@ -1,4 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { SharedPluginSettings } from "../components/settings/SharedPluginSettings";
 
-// The parent redirects saved resource URLs without discarding the selected environment.
-export const Route = createFileRoute("/_chat/settings/plugins")({});
+export const Route = createFileRoute("/_chat/settings/plugins")({
+  component: SharedPluginSettings,
+});

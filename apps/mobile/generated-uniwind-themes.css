@@ -557,11 +557,11 @@
       --color-status-bar: #070708;
       --color-md-body: #ffffff;
       --color-md-strong: #ffffff;
-      --color-md-link: #ffffff;
+      --color-md-link: #8ca5d3;
       --color-md-blockquote-border: #27272c;
       --color-md-blockquote-bg: #18181d;
       --color-md-code-bg: #15151a;
-      --color-md-code-text: #e9e9ed;
+      --color-md-code-text: #8ca5d3;
       --color-md-user-code-bg: rgba(255, 255, 255, 0.18);
       --color-md-user-code-text: #ffffff;
       --color-md-user-fence-bg: rgba(0, 0, 0, 0.28);
@@ -570,7 +570,7 @@
       --color-user-bubble: #131317;
       --color-user-bubble-foreground: #ffffff;
       --color-user-bubble-foreground-muted: rgba(255, 255, 255, 0.78);
-      --color-user-bubble-skill-foreground: #ffffff;
+      --color-user-bubble-skill-foreground: #8ca5d3;
       --color-backdrop: rgba(0, 0, 0, 0.48);
       --color-drawer: #111114;
       --color-drawer-foreground: #bcbdc6;

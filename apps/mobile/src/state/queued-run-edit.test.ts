@@ -1,3 +1,4 @@
+import { taskDraftKey } from "./task-draft-key";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { Atom } from "effect/reactivity";
 import {
@@ -264,5 +265,8 @@ describe("activeComposerDraftKey", () => {
 
   it("falls back to the thread's draft once the edit has ended", () => {
     expect(activeComposerDraftKey(threadKey, editKey, null)).toBe(threadKey);
+    const taskKey = taskDraftKey(threadKey, "project-task:v2:first");
+    expect(activeComposerDraftKey(threadKey, taskKey, null)).toBe(taskKey);
+    expect(activeComposerDraftKey("another:thread", taskKey, null)).toBe("another:thread");
   });
 });

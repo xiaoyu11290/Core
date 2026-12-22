@@ -12,6 +12,7 @@ import * as HostProcess from "./HostProcess.ts";
 import {
   MACOS_MANAGED_PREFERENCES_PATH,
   managedPolicyPath,
+  readCoreDesktopPolicy,
   readManagedPolicy,
   type RegistryKey,
   WINDOWS_POLICY_KEY,
@@ -110,6 +111,52 @@ const read = (
     }),
     Effect.provide(machine(files, commands, registry)),
   );
+
+describe("readCoreDesktopPolicy", () => {
+  it.effect("allows pairing without enabling Connect or relaxing the machine's client limits", () =>
+    Effect.gen(function* () {
+      const file = managedPolicyPath("darwin");
+      const desktop = (clients?: readonly string[]) =>
+        readCoreDesktopPolicy("darwin").pipe(
+          Effect.provide(
+            machine(
+              clients
+                ? {
+                    [file]: JSON.stringify({
+                      schemaVersion: 1,
+                      organization: "Example Corp",
+                      limits: { clients, telemetry: false },
+                    }),
+                  }
+                : {},
+              {},
+              {},
+            ),
+          ),
+        );
+      const personal = yield* desktop();
+      assert.deepEqual(personal.document.limits?.clients, ["desktop", "remote"]);
+      assert.isFalse(personal.document.limits?.connect);
+      assert.deepEqual(personal.document.settings?.enableAgentDeviceAccess, {
+        locked: true,
+        value: false,
+      });
+      const managed = yield* desktop(["desktop", "local-browser"]);
+      assert.equal(managed.source, file);
+      assert.equal(managed.document.organization, "Example Corp");
+      assert.deepEqual(managed.document.limits, {
+        clients: ["desktop"],
+        telemetry: false,
+        connect: false,
+      });
+      assert.deepEqual((yield* desktop(["desktop", "remote"])).document.limits?.clients, [
+        "desktop",
+        "remote",
+      ]);
+      assert.include((yield* Effect.flip(desktop(["remote"]))).reason, "disables the desktop");
+    }),
+  );
+});
 
 describe("readManagedPolicy", () => {
   it.effect("reads a macOS configuration profile, and refuses one beside a policy file", () =>

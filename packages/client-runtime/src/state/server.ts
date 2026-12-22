@@ -1710,6 +1710,26 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.providerAuthSubscribe,
       idleTtlMs: 0,
     }),
+    listSharedPlugins: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:plugins:list",
+      tag: WS_METHODS.sharedPluginsList,
+    }),
+    authorizeSharedPlugin: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:plugins:authorize",
+      tag: WS_METHODS.sharedPluginsAuthorize,
+    }),
+    configureSharedPlugin: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:plugins:configure",
+      tag: WS_METHODS.sharedPluginsConfigure,
+    }),
+    inspectSharedPlugin: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:plugins:inspect",
+      tag: WS_METHODS.sharedPluginsInspect,
+    }),
+    searchSharedPlugin: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:plugins:search",
+      tag: WS_METHODS.sharedPluginsSearch,
+    }),
     startProviderAuth: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:provider:auth-start",
       tag: WS_METHODS.providerAuthStart,

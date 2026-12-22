@@ -4,6 +4,7 @@ import { supportsAndroidAgentNotifications } from "./androidNotifications";
 
 export function supportsAgentAwarenessPush() {
   return Platform.OS === "android"
-    ? supportsAndroidAgentNotifications()
+    ? Constants.expoConfig?.extra?.androidPersonalBuild !== true &&
+        supportsAndroidAgentNotifications()
     : Platform.OS === "ios" && Constants.expoConfig?.extra?.iosPersonalTeamBuild !== true;
 }

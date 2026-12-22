@@ -18,6 +18,8 @@ const state = vi.hoisted(() => ({
   voiceQuery: undefined as ((query: string) => void) | undefined,
 }));
 
+vi.mock("../core/corePhone", () => ({ corePhone: false }));
+vi.mock("../core/CoreSettingsSheet", () => ({}));
 vi.mock("react-native", () => ({
   Platform: { OS: "ios" },
   ActivityIndicator: () => null,

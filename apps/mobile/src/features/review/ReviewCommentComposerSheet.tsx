@@ -1,3 +1,4 @@
+import { useReviewTask } from "./useReviewTask";
 import { formatMobileMessage } from "../../i18n/mobileDisplayStrings";
 import { localizeMobileString } from "../../i18n/mobileStrings";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
@@ -47,6 +48,7 @@ export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProp
   const target = useReviewCommentTarget();
   const { codeSurface } = useAppearanceCodeSurface();
   const { environmentId, threadId } = props.route.params;
+  const projectTaskThreadId = useReviewTask(environmentId, threadId);
   const [commentText, setCommentText] = useState("");
   const [attachments, setAttachments] = useState<ReadonlyArray<DraftComposerImageAttachment>>([]);
   const [previewFile, setPreviewFile] = useState<FilePreviewSource | null>(null);
@@ -119,6 +121,7 @@ export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProp
     }
 
     appendReviewCommentToDraft({
+      projectTaskThreadId,
       environmentId,
       threadId,
       text: formatReviewCommentContext(target, commentText),

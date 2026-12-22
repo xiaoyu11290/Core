@@ -19,6 +19,7 @@ const { Children, harness } = vi.hoisted(() => ({
 
 vi.mock("react-native", () => ({
   View: Children,
+  ActivityIndicator: Children,
   Platform: { OS: "ios" },
   Text: ({
     children,
@@ -27,7 +28,21 @@ vi.mock("react-native", () => ({
     children?: ReactNode;
     accessibilityLiveRegion?: "polite" | "assertive";
   }) => <span aria-live={accessibilityLiveRegion}>{children}</span>,
-  TextInput: ({ value }: { value?: string }) => <input readOnly value={value} />,
+  TextInput: ({
+    value,
+    onChangeText,
+    onBlur,
+  }: {
+    value?: string;
+    onChangeText: (value: string) => void;
+    onBlur?: () => void;
+  }) => (
+    <input
+      value={value}
+      onBlur={onBlur}
+      onInput={(event) => onChangeText(event.currentTarget.value)}
+    />
+  ),
   Pressable: Children,
   Alert: { alert: harness.alert, prompt: vi.fn() },
   Linking: { openSettings: vi.fn() },
@@ -54,6 +69,21 @@ vi.mock("expo-camera", () => ({
     <button onClick={() => onBarcodeScanned({ data: harness.scanValue })}>Scan fixture</button>
   ),
   useCameraPermissions: () => [{ granted: true }, vi.fn()],
+}));
+vi.mock("expo-clipboard", () => ({
+  isPasteButtonAvailable: true,
+  ClipboardPasteButton: ({
+    onPress,
+  }: {
+    onPress: (data: { type: "text"; text: string }) => void;
+  }) => (
+    <button
+      data-paste
+      onClick={() => onPress({ type: "text", text: "http://192.168.1.4:3773/pair#token=pasted" })}
+    >
+      Paste fixture
+    </button>
+  ),
 }));
 vi.mock("expo-haptics", () => ({
   notificationAsync: vi.fn(async () => {}),
@@ -135,6 +165,72 @@ vi.mock("../../state/use-remote-environment-registry", () => ({
 
 import { ConnectionsNewRouteScreen } from "./ConnectionsNewRouteScreen";
 
+it("keeps link credentials out of password fields and clears them when the target changes", async () => {
+  harness.connectPress.mockReset();
+  harness.connectPress.mockResolvedValue({ ok: true, error: null });
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("__DEV__", false);
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  try {
+    act(() => root.render(<ConnectionsNewRouteScreen route={{ params: undefined }} />));
+    const address = container.querySelectorAll("input")[0]!;
+    const code = container.querySelectorAll("input")[1]!;
+    const change = (input: HTMLInputElement, text: string) => {
+      act(() => {
+        input.value = text;
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    };
+    const blur = (input: HTMLInputElement) => {
+      act(() => {
+        input.dispatchEvent(new Event("focusout", { bubbles: true }));
+      });
+    };
+    change(address, "http://192.168.1.2:3773/#token=first");
+    blur(address);
+    expect([address.value, code.value]).toEqual(["http://192.168.1.2:3773", ""]);
+    const submit = container.querySelector<HTMLButtonElement>("[data-submit]")!;
+    expect(submit.disabled).toBe(false);
+    change(address, "https://example.com");
+    expect(code.value).toBe("");
+    expect(submit.disabled).toBe(true);
+    change(code, "https://machine.example.com/#token=second");
+    blur(code);
+    expect([address.value, code.value]).toEqual(["https://machine.example.com", ""]);
+    change(address, "");
+    for (const char of "http://192.168.1.3:3773/pair#token=typed") {
+      change(address, address.value + char);
+    }
+    expect(submit.disabled).toBe(false);
+    blur(address);
+    expect([address.value, code.value]).toEqual(["http://192.168.1.3:3773", ""]);
+    await act(async () => submit.click());
+    expect(harness.connectPress).toHaveBeenLastCalledWith(
+      "http://192.168.1.3:3773/#token=typed",
+      undefined,
+    );
+    act(() => container.querySelector<HTMLButtonElement>("[data-paste]")!.click());
+    expect([address.value, code.value]).toEqual(["http://192.168.1.4:3773", ""]);
+    await act(async () => submit.click());
+    expect(harness.connectPress).toHaveBeenLastCalledWith(
+      "http://192.168.1.4:3773/#token=pasted",
+      undefined,
+    );
+    change(code, "manual");
+    await act(async () => submit.click());
+    expect(harness.connectPress).toHaveBeenLastCalledWith(
+      "http://192.168.1.4:3773/#token=manual",
+      undefined,
+    );
+    change(code, "");
+    expect(submit.disabled).toBe(true);
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
 it("does not show another feature's error as a pairing failure", () => {
   harness.locale = "en";
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -145,7 +241,7 @@ it("does not show another feature's error as a pairing failure", () => {
   act(() => root.render(<ConnectionsNewRouteScreen route={{ params: undefined }} />));
 
   expect(container.textContent).not.toContain("Could not send the message.");
-  expect(container.textContent).toContain("For machines on your local network or tailnet.");
+  expect(container.textContent).toContain("Check the address before connecting.");
 
   act(() => root.unmount());
   // Leaving the form must not wipe an error that belongs to another screen.
@@ -169,12 +265,12 @@ it.each(["en", "zh-CN"] as const)(
       act(() => root.render(<ConnectionsNewRouteScreen route={{ params: undefined }} />));
       expect(container.textContent).toContain(
         locale === "en"
-          ? "For machines on your local network or tailnet. The machine keeps its own provider credentials."
-          : "用于本地网络或 tailnet 中的机器。各机器自行保存提供方凭据。",
+          ? "Check the address before connecting. Use a trusted network and keep Core running on your computer."
+          : "连接前请核对电脑地址。请使用可信网络，并保持电脑上的 Core 运行。",
       );
       expect(Array.from(container.querySelectorAll("input")).map((input) => input.value)).toEqual([
         "https://example.com",
-        "Settings",
+        "",
       ]);
       const scan = container.querySelectorAll("button")[1]!;
       for (const [failure, expected] of [

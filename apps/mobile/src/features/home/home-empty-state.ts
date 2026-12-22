@@ -10,7 +10,16 @@ export interface HomeEmptyState {
 export function deriveHomeEmptyState(
   catalogState: WorkspaceState,
   projectCount: number,
+  catalogFailed = false,
 ): HomeEmptyState {
+  if (catalogState.isLoadingConnections && catalogFailed) {
+    return {
+      title: "Could not read saved connections",
+      detail: "Unlock your device and try again. If the problem persists, restart the app.",
+      loading: false,
+      showsAddEnvironment: false,
+    };
+  }
   const emptyState = deriveEmptyState(catalogState, projectCount);
   return {
     ...emptyState,
@@ -32,8 +41,9 @@ function deriveEmptyState(
 
   if (!catalogState.hasConnections) {
     return {
-      title: "No environments connected",
-      detail: "Add an environment to load projects and start coding sessions.",
+      title: "Connect to Core",
+      detail:
+        "On your computer, open Settings → Sharing & access. Enable network access and create a pairing link.",
       loading: false,
     };
   }

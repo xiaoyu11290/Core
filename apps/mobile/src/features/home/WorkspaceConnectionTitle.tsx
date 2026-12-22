@@ -146,6 +146,7 @@ export function WorkspaceConnectionTitle(props: {
           />
         )}
         <Text
+          localize={false}
           className="font-t3-bold text-foreground-muted"
           numberOfLines={1}
           style={{ flexShrink: 1, fontSize: (size === "pageTitle" ? 20 : 16) * scale }}

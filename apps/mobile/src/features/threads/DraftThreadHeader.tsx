@@ -1,9 +1,15 @@
+import { corePhone, newConversationTitle } from "../core/corePhone";
+import { fileRoutePathSegments } from "../files/filePath";
 import { uuidv4 } from "../../lib/uuid";
 import * as Dialog from "../../components/ui/Dialog";
 import { useNavigation } from "@react-navigation/native";
 import { AsyncResult } from "effect/reactivity";
 import * as Cause from "effect/Cause";
-import { AuthFilesystemReadScope, AuthSourceControlWriteScope } from "@t3tools/contracts";
+import {
+  AuthFilesystemReadScope,
+  AuthSourceControlWriteScope,
+  AuthOrchestrationOperateScope,
+} from "@t3tools/contracts";
 import type {
   EnvironmentProject,
   EnvironmentThreadShell,
@@ -22,6 +28,7 @@ export function DraftThreadHeader(props: {
 }) {
   const navigation = useNavigation();
   const environmentId = props.thread.environmentId;
+  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const canReadFiles = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
   const canWriteGit = useEnvironmentScope(environmentId, AuthSourceControlWriteScope);
   const status = useEnvironmentQuery(
@@ -46,8 +53,29 @@ export function DraftThreadHeader(props: {
   return (
     <ThreadHeader
       draft
-      title="New thread"
+      title={newConversationTitle}
       subtitle=""
+      corePanel={
+        corePhone
+          ? {
+              thread: props.thread,
+              project: props.project,
+              cwd: props.cwd,
+              link: undefined,
+              canOperate,
+              append: undefined,
+              openFile: (path) => {
+                if (!canReadFiles || !props.cwd) return;
+                navigation.navigate("NewTaskFile", {
+                  environmentId: String(environmentId),
+                  cwd: props.cwd,
+                  projectName: props.project.title,
+                  path: fileRoutePathSegments(path),
+                });
+              },
+            }
+          : undefined
+      }
       hasThreadCwd={props.cwd !== null}
       inspectorMode={null}
       onOpenFilesInspector={openFiles}

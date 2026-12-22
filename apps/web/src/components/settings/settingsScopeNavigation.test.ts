@@ -93,7 +93,15 @@ function createSettingsRouter(initialEntry = "/settings/general") {
 }
 
 describe("settings scope navigation", () => {
-  it.each(["mcp", "skills", "plugins", "prompts"])(
+  it("keeps the selected machine when opening shared plugins", async () => {
+    const router = createSettingsRouter(`/settings/plugins?${new URLSearchParams(checkoutSearch)}`);
+    await router.load();
+    expect(router.state.redirect).toBeUndefined();
+    expect(router.state.location.pathname).toBe("/settings/plugins");
+    expect(router.state.location.search).toEqual(checkoutSearch);
+  });
+
+  it.each(["mcp", "skills", "prompts"])(
     "opens a saved %s URL at Connections without leaving the selected checkout",
     async (old) => {
       const router = createSettingsRouter(

@@ -4,6 +4,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { restoreSettingsLinkState, settingsLinkAction } from "../../settings/settings-navigation";
 import {
   workspaceSelectionsIn,
+  workspaceThreadURL,
   workspaceTabColumns,
   workspaceTabNavigationState,
   workspaceTabPage,
@@ -37,6 +38,15 @@ const names = (state: { routes: readonly { name: string }[] }) =>
   state.routes.map((route) => route.name);
 
 describe("workspace tab selections", () => {
+  it("round-trips project main thread ids through Expo URL encoding and native navigation", () => {
+    const saved = { environmentId: "env:home", threadId: "core-main:写作/#1?试验%" };
+    const url = workspaceThreadURL(saved, (path) => encodeURI("core://" + path));
+    const state = getStateFromPath(url.slice("core://".length), {
+      initialRouteName: "Home",
+      screens: { Home: "", Thread: "threads/:environmentId/:threadId" },
+    });
+    expect(state?.routes.at(-1)?.params).toEqual(saved);
+  });
   it("remembers the chat, pull request and Settings page each tab showed", () => {
     const afterThread = workspaceSelectionsIn([home, thread], {});
     const afterPullRequest = workspaceSelectionsIn([home, pullRequest], afterThread);

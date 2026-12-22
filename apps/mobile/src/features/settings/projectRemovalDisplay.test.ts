@@ -36,6 +36,9 @@ it("matches shared English removal plans and preserves opaque names and paths in
         expect(translated).toContain(
           count ? `并删除其 ${count} 个对话？` : `“${plan.targetLabel}”？`,
         );
+        expect(translated).toContain("包括子对话和已归档的对话");
+        expect(translated).toContain("Git 工作树");
+        expect(translated).toContain("对话附件");
         expect(translated).toContain("此操作无法撤销。");
         if (!grouped) {
           expect(translated).toContain(`路径：${member.workspaceRoot}`);

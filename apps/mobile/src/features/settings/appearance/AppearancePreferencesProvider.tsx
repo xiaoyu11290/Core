@@ -2,6 +2,7 @@ import { createContext, startTransition, use, useMemo, type ReactNode } from "re
 import { AppState, Appearance, Platform, useColorScheme } from "react-native";
 
 import { manufacturer } from "expo-device";
+import { corePhone } from "../../core/corePhone";
 import {
   resolveAndroidNavigationStyle,
   type AndroidNavigationStyle,
@@ -44,7 +45,12 @@ import {
   type MobileThemeRuntimeState,
 } from "../../../lib/mobileThemeRuntime";
 
+import { coreMobileTheme } from "../../core/coreAppearance";
+
+const initialTheme = corePhone ? "core-forest" : undefined;
+
 interface AppearancePreferencesContextValue {
+  readonly useSakugaStyle: boolean;
   readonly appearance: ResolvedAppearance;
   readonly themeId: MobileThemeId;
   readonly themeIds: MobileThemeIds;
@@ -108,12 +114,22 @@ const systemColorPalettesAtom = Atom.make((get): MaterialYouPalettes | null => {
 function resolveThemeVariablesByAppearance(
   themeIds: MobileThemeIds,
   palettes: MaterialYouPalettes | null,
+  styled: boolean,
 ): Readonly<Record<MobileThemeAppearance, MobileThemeVariables>> {
   const resolve = (appearance: MobileThemeAppearance) => {
     const base = getMobileThemeRuntimeVariables(themeIds[appearance], appearance, Platform.OS);
-    return themeIds[appearance] === "material-you" && palettes
-      ? materialYouPaletteToMobileThemeVariables(palettes[appearance], appearance, base)
-      : base;
+    const resolved =
+      themeIds[appearance] === "material-you" && palettes
+        ? materialYouPaletteToMobileThemeVariables(palettes[appearance], appearance, base)
+        : base;
+    return corePhone
+      ? coreMobileTheme(
+          resolved,
+          appearance === "dark",
+          themeIds[appearance] === "core-forest",
+          styled,
+        )
+      : resolved;
   };
   return { light: resolve("light"), dark: resolve("dark") };
 }
@@ -203,7 +219,7 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
   );
   const themeMode = normalizeMobileThemeMode(storedPreferences?.themeMode);
   const themeAppearance = themeMode === "system" ? systemColorScheme : themeMode;
-  const resolvedThemeIds = resolveMobileThemeIds(storedPreferences ?? {});
+  const resolvedThemeIds = resolveMobileThemeIds(storedPreferences ?? {}, initialTheme);
   const themeIds = useMemo<MobileThemeIds>(
     () => ({ light: resolvedThemeIds.light, dark: resolvedThemeIds.dark }),
     [resolvedThemeIds.dark, resolvedThemeIds.light],
@@ -211,9 +227,10 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
   const themeId = themeIds[themeAppearance];
   const systemColorsActive = themeId === "material-you" && isSystemColorsAvailable;
   const systemColorPalettes = useAtomValue(systemColorPalettesAtom);
-  const themeVariablesByAppearance = resolveThemeVariablesByAppearance(
-    themeIds,
-    systemColorPalettes,
+  const styled = corePhone && storedPreferences?.interactionStyle !== "classic";
+  const themeVariablesByAppearance = useMemo(
+    () => resolveThemeVariablesByAppearance(themeIds, systemColorPalettes, styled),
+    [themeIds, systemColorPalettes, styled],
   );
   const themeVariables = themeVariablesByAppearance[themeAppearance];
   const activeThemeName = getMobileUniwindThemeName(themeId, themeAppearance);
@@ -236,6 +253,7 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
     // the first one's optimistic write.
     const selected = resolveMobileThemeIds(
       storedPreferencesOf(appAtomRegistry.get(mobilePreferencesAtom)) ?? {},
+      initialTheme,
     );
     updateThemePreferences(
       createMobileThemeSelectionPatch(selected, themeAppearance, appearance, value),
@@ -295,6 +313,7 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
 
   const value = useMemo(
     (): AppearancePreferencesContextValue => ({
+      useSakugaStyle: styled,
       appearance,
       themeId,
       themeIds,
@@ -319,6 +338,7 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
       setMathRenderingEnabled,
     }),
     [
+      styled,
       appearance,
       themeId,
       themeIds,

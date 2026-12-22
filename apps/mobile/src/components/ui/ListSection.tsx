@@ -1,4 +1,5 @@
 import { MOBILE_SHAPE } from "../../lib/designTokens";
+import type { ViewStyle } from "react-native";
 import type { ReactNode } from "react";
 import { Platform, View } from "react-native";
 
@@ -11,6 +12,7 @@ export function ListSection(props: {
   readonly trailing?: ReactNode;
   readonly children: ReactNode;
   readonly footer?: string;
+  readonly cardStyle?: ViewStyle;
 }) {
   return (
     <View className="gap-2">
@@ -38,6 +40,7 @@ export function ListSection(props: {
       <View
         className="overflow-hidden border-continuous bg-grouped-card"
         style={{
+          ...props.cardStyle,
           borderRadius:
             Platform.OS === "android" ? MOBILE_SHAPE.group.android : MOBILE_SHAPE.group.ios,
         }}

@@ -284,25 +284,32 @@ describe("makeRelayDeviceRegistrationRequest", () => {
     environmentConfigsMock.configs.clear();
   });
 
-  it("disables push features in Personal Team relay registrations", () => {
-    Constants.expoConfig!.extra = { iosPersonalTeamBuild: true };
+  it.each(["ios", "android"] as const)(
+    "disables hosted push features in the personal %s app",
+    (platform) => {
+      vi.spyOn(Platform, "OS", "get").mockReturnValue(platform);
+      Constants.expoConfig!.extra =
+        platform === "ios" ? { iosPersonalTeamBuild: true } : { androidPersonalBuild: true };
 
-    expect(
-      makeRelayDeviceRegistrationRequest({
-        deviceId: "device-1",
-        label: "Julius's iPhone",
-        iosMajorVersion: 18,
-        appVersion: "1.0.0",
-        pushToken: "apns-token",
-        pushToStartToken: "push-to-start-token",
-        notificationsEnabled: true,
-        preferences: {},
-      }).preferences,
-    ).toMatchObject({
-      liveActivitiesEnabled: false,
-      notificationsEnabled: false,
-    });
-  });
+      expect(
+        makeRelayDeviceRegistrationRequest({
+          deviceId: "device-1",
+          label: "Core phone",
+          ...(platform === "android"
+            ? { platform, androidApiLevel: 35, notificationPermissionGranted: true }
+            : { platform, iosMajorVersion: 18 }),
+          appVersion: "1.0.0",
+          pushToken: "apns-token",
+          pushToStartToken: "push-to-start-token",
+          notificationsEnabled: true,
+          preferences: {},
+        }).preferences,
+      ).toMatchObject({
+        liveActivitiesEnabled: false,
+        notificationsEnabled: false,
+      });
+    },
+  );
 
   it.effect("registers one push-token listener per Live Activity across wrappers", () => {
     const addPushTokenListener = vi.fn();

@@ -262,6 +262,12 @@ describe("threadListV2RowAccessibilityLabel", () => {
     expect(threadListV2RowAccessibilityLabel({ ...row, statusLabel: "Approval" })).toBe(
       "Fix login, Approval, Codex",
     );
+    expect(
+      threadListV2RowAccessibilityLabel(
+        { ...row, title: "Settings", statusLabel: "Approval", providerNameLabel: "Open" },
+        "zh-CN",
+      ),
+    ).toBe("Settings, 待批准, Open");
     expect(threadListV2RowAccessibilityLabel(row)).toBe("Fix login, 5m, Codex");
     expect(threadListV2RowAccessibilityLabel({ ...row, woke: true, statusLabel: "Done" })).toBe(
       "Fix login, Woke, Codex",

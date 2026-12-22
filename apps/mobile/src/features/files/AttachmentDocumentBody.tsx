@@ -88,7 +88,14 @@ export function AttachmentDocumentBody(props: {
   }
   if (!document.uri) return null;
   if (document.kind === "audio") {
-    return <AudioFilePreview key={document.revision} uri={document.uri} onRetry={document.retry} />;
+    return (
+      <AudioFilePreview
+        name={props.name}
+        key={document.revision}
+        uri={document.uri}
+        onRetry={document.retry}
+      />
+    );
   }
   if (document.kind === "html") {
     return props.htmlRender ? (

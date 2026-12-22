@@ -3,6 +3,7 @@ import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as Linking from "expo-linking";
 import { AppState, Dimensions, Platform } from "react-native";
 
+import { corePhone, restoreConversationAtom } from "../../core/corePhone";
 import { environmentCatalog } from "../../../connection/catalog";
 import { deriveLayout } from "../../../lib/layout";
 import {
@@ -27,10 +28,11 @@ import {
 import {
   rememberedSettingsPage,
   workspaceSelectionsIn,
+  workspaceThreadURL,
   type WorkspaceSelectionCheck,
 } from "./workspace-tab-navigation";
 
-// Only iOS columns reopen a remembered page; Android always opens a tab on its list.
+// iOS remembers the current workspace, including the personal phone build.
 const REMEMBERS = Platform.OS === "ios";
 
 // Read synchronously when a tab opens, so it lives in memory and is saved when the app leaves
@@ -38,6 +40,7 @@ const REMEMBERS = Platform.OS === "ios";
 let selections: WorkspaceSelections = {};
 let saved = selections;
 let hydration: Promise<void> | null = null;
+let launchThread: WorkspaceSelections["threads"];
 
 function save() {
   const writing = selections;
@@ -69,6 +72,9 @@ export function hydrateWorkspaceSelections() {
   hydration ??= loadPreferences()
     .then((preferences) => {
       selections = { ...withoutRouteKeys(preferences.workspaceSelections), ...selections };
+      const last = preferences.lastThreadProject;
+      if (corePhone && last?.threadId)
+        launchThread = { environmentId: last.environmentId, threadId: last.threadId };
       saved = selections;
       AppState.addEventListener("change", (status) => {
         if (status !== "active") save();
@@ -88,7 +94,15 @@ export function currentWorkspaceSelections() {
  */
 export function recordWorkspaceSelections(state: NavigationState | undefined) {
   if (!REMEMBERS || !state) return;
-  selections = workspaceSelectionsIn(state.routes.slice(0, state.index + 1), selections);
+  const routes = state.routes.slice(0, state.index + 1);
+  if (
+    corePhone &&
+    routes.some((route) => route.name === "Thread") &&
+    appAtomRegistry.get(restoreConversationAtom)
+  ) {
+    appAtomRegistry.set(restoreConversationAtom, false);
+  }
+  selections = workspaceSelectionsIn(routes, selections);
 }
 
 function environmentRemoved(environmentId: string) {
@@ -136,14 +150,14 @@ export function settingsLinkPage() {
 
 /**
  * Where a cold start without a link opens. A window that starts with columns reopens the last
- * chat beside the list instead of an empty detail column; a compact window opens on the list.
+ * chat beside the list. Core for iPhone also reopens a chat in its compact window.
  * It waits for the first layout metrics as long as the workspace itself does.
  */
 export async function launchWorkspaceURL(): Promise<string | null> {
   if (!REMEMBERS) return null;
   const metrics = firstNativeLayoutMetrics(NATIVE_METRICS_TIMEOUT_MS);
   await hydrateWorkspaceSelections();
-  const thread = selections.threads;
+  const thread = corePhone ? (launchThread ?? selections.threads) : selections.threads;
   // Read the chat's cached copy while the layout metrics are still on their way.
   if (thread) {
     startOpeningEnvironmentThread(
@@ -152,10 +166,9 @@ export async function launchWorkspaceURL(): Promise<string | null> {
     );
   }
   await metrics;
-  if (!thread || !workspaceHasColumns() || !workspaceSelectionCheck.thread(thread)) return null;
-  return Linking.createURL(
-    `threads/${encodeURIComponent(thread.environmentId)}/${encodeURIComponent(thread.threadId)}`,
-  );
+  if (!thread || (!corePhone && !workspaceHasColumns()) || !workspaceSelectionCheck.thread(thread))
+    return null;
+  return workspaceThreadURL(thread, Linking.createURL);
 }
 
 /** Whether the workspace shows its first detail page, directly above its list. */

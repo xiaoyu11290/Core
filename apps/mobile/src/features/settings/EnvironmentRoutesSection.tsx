@@ -1,5 +1,6 @@
 import { environmentRouteDisplay } from "./environmentSettingsDisplay";
 import { formatMobileMessage } from "../../i18n/mobileDisplayStrings";
+import { localizeMobileString } from "../../i18n/mobileStrings";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { useAtomValue } from "@effect/atom-react";
@@ -159,8 +160,11 @@ export function EnvironmentRoutesSection({
                 have not been checked.
               </Text>
               {AUTH_SCOPE_OPTIONS.map(({ scope, title }) => (
-                <Text key={scope} className="text-sm text-foreground">
-                  {title}: {sessionGrantsScope(session, scope) ? "Allowed" : "Not granted"}
+                <Text key={scope} localize={false} className="text-sm text-foreground">
+                  {localizeMobileString(title)} ·{" "}
+                  {localizeMobileString(
+                    sessionGrantsScope(session, scope) ? "Allowed" : "Not granted",
+                  )}
                 </Text>
               ))}
             </>

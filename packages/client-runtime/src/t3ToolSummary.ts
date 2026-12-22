@@ -355,6 +355,15 @@ export function summarizeT3ToolCalls(
     case "environment-update":
       label = phrase("Updated", "update", `environment preferences ${times}`);
       break;
+    case "plugin-tools":
+      label = phrase("Listed", "list", `plugin actions ${times}`);
+      break;
+    case "plugin-call":
+      label = phrase("Ran", "run", `plugin actions ${times}`);
+      break;
+    case "plugin-search":
+      label = phrase("Searched", "search", `shared plugins ${times}`);
+      break;
     case "theme-read":
       label = phrase("Checked", "check", `themes ${times}`);
       break;

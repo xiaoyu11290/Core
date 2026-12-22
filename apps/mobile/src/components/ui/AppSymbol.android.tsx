@@ -1,3 +1,18 @@
+import IconCornerDownRight from "@tabler/icons-react-native/IconCornerDownRight";
+import IconChecklist from "@tabler/icons-react-native/IconChecklist";
+import IconRosetteDiscountCheck from "@tabler/icons-react-native/IconRosetteDiscountCheck";
+import IconSelector from "@tabler/icons-react-native/IconSelector";
+import IconHistory from "@tabler/icons-react-native/IconHistory";
+import IconCpu from "@tabler/icons-react-native/IconCpu";
+import IconFileUpload from "@tabler/icons-react-native/IconFileUpload";
+import IconFileDescription from "@tabler/icons-react-native/IconFileDescription";
+import IconMessageExclamation from "@tabler/icons-react-native/IconMessageExclamation";
+import IconPlayerPauseFilled from "@tabler/icons-react-native/IconPlayerPauseFilled";
+import IconUser from "@tabler/icons-react-native/IconUser";
+import IconUserFilled from "@tabler/icons-react-native/IconUserFilled";
+import IconPlayerPlayFilled from "@tabler/icons-react-native/IconPlayerPlayFilled";
+import IconCirclePlus from "@tabler/icons-react-native/IconCirclePlus";
+import IconActivity from "@tabler/icons-react-native/IconActivity";
 import type { Icon } from "@tabler/icons-react-native/types";
 /* Package-root imports eagerly register the entire Tabler icon set in Metro. */
 import IconAdjustmentsHorizontal from "@tabler/icons-react-native/IconAdjustmentsHorizontal";
@@ -103,6 +118,9 @@ import IconPlug from "@tabler/icons-react-native/IconPlug";
 import IconPhoto from "@tabler/icons-react-native/IconPhoto";
 import IconPin from "@tabler/icons-react-native/IconPin";
 import IconPinnedOff from "@tabler/icons-react-native/IconPinnedOff";
+import IconPresentation from "@tabler/icons-react-native/IconPresentation";
+import IconTable from "@tabler/icons-react-native/IconTable";
+import IconWaveSine from "@tabler/icons-react-native/IconWaveSine";
 import IconPlayerPause from "@tabler/icons-react-native/IconPlayerPause";
 import IconPlayerPlay from "@tabler/icons-react-native/IconPlayerPlay";
 import IconPlayerStopFilled from "@tabler/icons-react-native/IconPlayerStopFilled";
@@ -145,6 +163,27 @@ import { StyleSheet, View } from "react-native";
 import { withUniwind } from "uniwind";
 
 const ANDROID_ICON_BY_SF_SYMBOL = {
+  "arrow.turn.down.right": IconCornerDownRight,
+  bolt: IconBolt,
+  "chart.bar": IconChartBar,
+  checklist: IconChecklist,
+  "checkmark.seal": IconRosetteDiscountCheck,
+  "chevron.up.chevron.down": IconSelector,
+  "clock.arrow.circlepath": IconHistory,
+  cpu: IconCpu,
+  "doc.badge.arrow.up": IconFileUpload,
+  "doc.richtext": IconFileDescription,
+  "exclamationmark.bubble.fill": IconMessageExclamation,
+  lock: IconLock,
+  "pause.circle.fill": IconPlayerPauseFilled,
+  person: IconUser,
+  "person.2.fill": IconUsers,
+  "person.fill": IconUserFilled,
+  "pin.fill": IconPin,
+  "play.circle.fill": IconPlayerPlayFilled,
+  "plus.circle": IconCirclePlus,
+  "waveform.path.ecg": IconActivity,
+
   plusminus: IconPlusMinus,
   "git.pull-request.closed": IconGitPullRequestClosed,
   "git.pull-request.draft": IconGitPullRequestDraft,
@@ -250,6 +289,10 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   pin: IconPin,
   "pin.slash": IconPinnedOff,
   play: IconPlayerPlay,
+  "play.rectangle": IconPlayerPlay,
+  "rectangle.on.rectangle.angled": IconPresentation,
+  tablecells: IconTable,
+  waveform: IconWaveSine,
   pause: IconPlayerPause,
   plus: IconPlus,
   minus: IconMinus,

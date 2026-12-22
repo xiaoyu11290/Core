@@ -48,6 +48,8 @@ import { workspaceHasColumns } from "../layout/workspace/workspace-selection-sto
 import { DEFAULT_SETTINGS_PAGE } from "../layout/workspace/workspace-tab-navigation";
 import { projectRemovalConfirmation } from "./projectRemovalDisplay";
 import { readUnloadedThreadCount } from "../../state/olderSettledShelf";
+import { corePhone } from "../core/corePhone";
+import { CoreProjectSettings } from "../core/CoreProjectSettings";
 
 export function SettingsProjectOverviewRouteScreen() {
   const environmentMenu = useSettingsEnvironmentMenu();
@@ -142,6 +144,7 @@ function ProjectOverviewContent(props: {
 }) {
   const { isRemoving, setIsRemoving, startRemoval, finishRemoval } = props;
   const representative = props.members[0]!;
+  const [showCore, setShowCore] = useState(false);
   const displayName = deriveProjectGroupLabel({
     groupKey: props.group.key,
     representative,
@@ -392,6 +395,24 @@ function ProjectOverviewContent(props: {
         </View>
       </SettingsSection>
 
+      {corePhone &&
+      props.members.length === 1 &&
+      !representative.isScratch &&
+      props.environments.find((e) => e.environmentId === representative.environmentId)?.serverConfig
+        .environment.capabilities.coreProjectTasks ? (
+        <SettingsSection title="Core">
+          <View className="p-4">
+            <Button label="Core 项目设置" tone="secondary" onPress={() => setShowCore(true)} />
+          </View>
+          {showCore ? (
+            <CoreProjectSettings
+              key={representative.id}
+              project={representative}
+              close={() => setShowCore(false)}
+            />
+          ) : null}
+        </SettingsSection>
+      ) : null}
       {props.members.length === 1 && !representative.isScratch && settings ? (
         <SettingsSection title="Project instructions">
           <View className="gap-3 p-4">

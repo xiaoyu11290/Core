@@ -302,6 +302,8 @@ import { resolveUserMessageIntentBadge } from "./userMessageIntentBadge";
 import { fileChipClipboardPath, fileChipMenu, resolveFileChipTarget } from "./fileChipMenu";
 import { useFileChipShare } from "./useFileChipShare";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
+import { CoreChatMark } from "../core/CoreMark";
+
 import {
   MarkdownImageAvailableWidthContext,
   ThreadMarkdownImage,
@@ -341,6 +343,8 @@ export interface ThreadFeedHistoryControls {
 }
 
 export interface ThreadFeedProps {
+  readonly coreMain?: boolean;
+  readonly coreWorker?: boolean;
   readonly toolCallVisibility?: ToolCallVisibility;
   readonly worktreeSetup?: WorktreeSetupCardProps | null;
   readonly setupWorkingStartedAt?: string | null;
@@ -2733,6 +2737,7 @@ function UserMessageMarkdownContent(props: UserMessageContentProps) {
 }
 
 function ThreadFeedPlaceholder(props: {
+  readonly coreWorker?: boolean | undefined;
   readonly bottomInset: number;
   readonly detail: string;
   readonly horizontalPadding: number;
@@ -2752,10 +2757,17 @@ function ThreadFeedPlaceholder(props: {
       }}
     >
       <View className="max-w-[320px] items-center gap-2">
+        {props.coreWorker ? (
+          <View style={{ marginBottom: 6 }}>
+            <CoreChatMark />
+          </View>
+        ) : null}
         <Text className="text-center font-t3-bold text-lg text-foreground">{props.title}</Text>
-        <Text className="text-center text-sm leading-normal text-foreground-secondary">
-          {props.detail}
-        </Text>
+        {props.detail ? (
+          <Text className="text-center text-sm leading-normal text-foreground-secondary">
+            {props.detail}
+          </Text>
+        ) : null}
       </View>
     </View>
   );
@@ -4128,8 +4140,19 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             style={[StyleSheet.absoluteFill, { left: contentLeftInset, right: contentRightInset }]}
           >
             <ThreadFeedPlaceholder
-              title="No conversation yet"
-              detail="Ask the agent to inspect the repo, run a command, or continue the active thread."
+              coreWorker={props.coreWorker || props.coreMain}
+              title={
+                props.coreMain
+                  ? "想先做什么？"
+                  : props.coreWorker
+                    ? "继续这段对话"
+                    : "No conversation yet"
+              }
+              detail={
+                props.coreMain || props.coreWorker
+                  ? ""
+                  : "Ask the agent to inspect the repo, run a command, or continue the active thread."
+              }
               topInset={topContentInset}
               bottomInset={bottomContentInset}
               horizontalPadding={horizontalPadding}

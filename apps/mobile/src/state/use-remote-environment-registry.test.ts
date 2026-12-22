@@ -203,7 +203,7 @@ it.each(["en", "zh-CN"] as const)(
           ? error.message
           : version > ORCHESTRATION_PROTOCOL_VERSION
             ? `此服务器不支持当前客户端。请更新应用或使用兼容版本以连接到 ${label}。`
-            : `此客户端需要较新版本的服务器。请更新 ${label} 上的 T3 Code 以连接。`,
+            : `此客户端需要较新版本的服务器。请更新 ${label} 上的 Core 以连接。`,
       );
       state.pair.mockResolvedValue(
         AsyncResult.failure(

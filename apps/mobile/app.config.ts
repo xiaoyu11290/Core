@@ -11,22 +11,31 @@ Object.assign(process.env, repoEnv);
 process.env.EXPO_NO_TYPESCRIPT_SETUP = "1";
 
 const APP_VARIANT = resolveAppVariant(repoEnv.APP_VARIANT);
-if (APP_VARIANT === "community") {
+const isIosPersonalTeamBuild = repoEnv.T3CODE_IOS_PERSONAL_TEAM === "1";
+const isAndroidPersonalBuild =
+  repoEnv.T3CODE_ANDROID_PERSONAL === "1" && APP_VARIANT === "production";
+const isPersonalRelease =
+  (isIosPersonalTeamBuild || isAndroidPersonalBuild) && APP_VARIANT === "production";
+if (APP_VARIANT === "community" || isPersonalRelease) {
   process.env.EXPO_PUBLIC_APP_LOCALE = "zh-CN";
 }
 const appVersion =
-  repoEnv.T3CODE_MOBILE_VERSION?.trim() || (APP_VARIANT === "community" ? "0.1.10-zh.1" : "2.3.0");
+  repoEnv.T3CODE_MOBILE_VERSION?.trim() ||
+  (isPersonalRelease ? "1.3.0" : APP_VARIANT === "community" ? "0.1.10-zh.1" : "2.3.0");
 const androidVersionCode = Number.parseInt(
-  APP_VARIANT === "community" ? (repoEnv.T3CODE_MOBILE_VERSION_CODE?.trim() ?? "1000418") : "1",
+  isAndroidPersonalBuild
+    ? (repoEnv.T3CODE_MOBILE_VERSION_CODE?.trim() ?? "130")
+    : APP_VARIANT === "community"
+      ? (repoEnv.T3CODE_MOBILE_VERSION_CODE?.trim() ?? "1000418")
+      : "1",
   10,
 );
 if (!Number.isSafeInteger(androidVersionCode) || androidVersionCode <= 0) {
   throw new Error("T3CODE_MOBILE_VERSION_CODE must be a positive integer.");
 }
-const isIosPersonalTeamBuild = repoEnv.T3CODE_IOS_PERSONAL_TEAM === "1";
 const runtimeVersionPolicy =
   process.env.MOBILE_VERSION_POLICY ??
-  (APP_VARIANT === "development" ? "appVersion" : "fingerprint");
+  (APP_VARIANT === "development" || isPersonalRelease ? "appVersion" : "fingerprint");
 
 const personalTeamBundleIdentifier = repoEnv.T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID?.trim();
 const IOS_BUNDLE_IDENTIFIER_PATTERN = /^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/;
@@ -36,6 +45,7 @@ const IOS_BUNDLE_IDENTIFIER_PATTERN = /^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/;
 const observeEndpointUrl = "https://observe.invalid";
 
 const fromRepoRoot = (relativePath: string) => `../../${relativePath}`;
+const personalAppIcon = "./assets/core-phone.png";
 const androidAdaptiveForeground = "./assets/android-icon-foreground.png";
 
 if (
@@ -137,6 +147,19 @@ function resolveAppVariant(value: string | undefined): AppVariant {
 }
 
 const variant = VARIANT_CONFIG[APP_VARIANT];
+const splashIcon = isPersonalRelease ? "./assets/core-mark.png" : variant.assets.splashIcon;
+const androidIcon = isAndroidPersonalBuild
+  ? {
+      foregroundImage: "./assets/core-mark.png",
+      backgroundColor: "#ffffff",
+    }
+  : {
+      foregroundImage: variant.assets.androidAdaptiveForeground,
+      backgroundColor: variant.assets.androidAdaptiveBackgroundColor,
+      ...(variant.assets.androidAdaptiveBackgroundImage
+        ? { backgroundImage: variant.assets.androidAdaptiveBackgroundImage }
+        : {}),
+    };
 // Copied thread links open the app. app.t3.codes/.well-known lists every variant's identifiers.
 const HOSTED_APP_HOST = "app.t3.codes";
 const iosBundleIdentifier = isIosPersonalTeamBuild
@@ -264,19 +287,19 @@ const sharingPlugin: NonNullable<ExpoConfig["plugins"]>[number] = [
 
 const config: ExpoConfig = {
   name: variant.appName,
-  slug: "t3-code",
+  slug: isPersonalRelease ? "core-mobile" : "t3-code",
   platforms: ["ios", "android"],
-  scheme: variant.scheme,
+  scheme: isPersonalRelease ? "coremobile" : variant.scheme,
   version: appVersion,
   runtimeVersion: {
     // Skip costly fingerprinting on dev launches; preview and production OTAs require matching native projects.
     policy: runtimeVersionPolicy,
   },
   orientation: "portrait",
-  icon: variant.assets.appIcon,
+  icon: isPersonalRelease ? personalAppIcon : variant.assets.appIcon,
   userInterfaceStyle: "automatic",
   updates:
-    APP_VARIANT === "community"
+    APP_VARIANT === "community" || isIosPersonalTeamBuild || isAndroidPersonalBuild
       ? {
           enabled: false,
           checkAutomatically: "NEVER",
@@ -288,29 +311,34 @@ const config: ExpoConfig = {
           fallbackToCacheTimeout: 0,
         },
   ios: {
-    icon: variant.assets.iosIcon,
+    ...(isPersonalRelease ? { buildNumber: repoEnv.T3CODE_IOS_BUILD_NUMBER?.trim() || "130" } : {}),
+    icon: isPersonalRelease ? personalAppIcon : variant.assets.iosIcon,
     supportsTablet: true,
     requireFullScreen: process.env.T3_SHOWCASE_CAPTURE_BUILD === "1",
     bundleIdentifier: iosBundleIdentifier,
-    // Avoid Personal Team fallback: it cannot sign App Groups, Apple sign-in or push entitlements.
-    appleTeamId: "ARK85ZXQ4Z",
-    associatedDomains: [
-      `applinks:${variant.relyingParty}`,
-      `webcredentials:${variant.relyingParty}`,
-      `applinks:${HOSTED_APP_HOST}`,
-    ],
-    entitlements: {
-      "keychain-access-groups": [`$(AppIdentifierPrefix)${variant.iosBundleIdentifier}`],
-    },
+    ...(isIosPersonalTeamBuild
+      ? { appleTeamId: repoEnv.T3CODE_IOS_PERSONAL_TEAM_ID?.trim() || undefined }
+      : {
+          appleTeamId: "ARK85ZXQ4Z",
+          associatedDomains: [
+            `applinks:${variant.relyingParty}`,
+            `webcredentials:${variant.relyingParty}`,
+            `applinks:${HOSTED_APP_HOST}`,
+          ],
+          entitlements: {
+            "keychain-access-groups": [`$(AppIdentifierPrefix)${variant.iosBundleIdentifier}`],
+          },
+        }),
     infoPlist: {
+      ...(isPersonalRelease && { CFBundleLocalizations: ["zh-Hans", "en"] }),
       UISupportedInterfaceOrientations: [
         "UIInterfaceOrientationPortrait",
         "UIInterfaceOrientationLandscapeLeft",
         "UIInterfaceOrientationLandscapeRight",
       ],
-      NSAppTransportSecurity: {
-        NSAllowsArbitraryLoads: true,
-      },
+      NSAppTransportSecurity: isPersonalRelease
+        ? { NSAllowsArbitraryLoads: false, NSAllowsLocalNetworking: true }
+        : { NSAllowsArbitraryLoads: true },
       NSLocalNetworkUsageDescription: appCopy(
         "Allow Core to connect to Core servers on your local network or tailnet.",
         "允许 Core 连接本地网络或 tailnet 中的 Core 服务器。",
@@ -336,32 +364,33 @@ const config: ExpoConfig = {
     },
   },
   android: {
-    icon: variant.assets.appIcon,
-    package: variant.androidPackage,
+    icon: isAndroidPersonalBuild ? personalAppIcon : variant.assets.appIcon,
+    package: isAndroidPersonalBuild ? "app.coreworkbench.mobile" : variant.androidPackage,
+    ...(isAndroidPersonalBuild && { allowBackup: false }),
     versionCode: androidVersionCode,
-    ...(repoEnv.T3CODE_ANDROID_GOOGLE_SERVICES_FILE
+    ...(!isAndroidPersonalBuild && repoEnv.T3CODE_ANDROID_GOOGLE_SERVICES_FILE
       ? { googleServicesFile: repoEnv.T3CODE_ANDROID_GOOGLE_SERVICES_FILE }
       : {}),
     adaptiveIcon: {
-      backgroundColor: variant.assets.androidAdaptiveBackgroundColor,
-      ...(variant.assets.androidAdaptiveBackgroundImage
-        ? { backgroundImage: variant.assets.androidAdaptiveBackgroundImage }
-        : {}),
-      foregroundImage: variant.assets.androidAdaptiveForeground,
-      monochromeImage: variant.assets.androidMonochromeIcon,
+      ...androidIcon,
+      monochromeImage: isAndroidPersonalBuild
+        ? "./assets/core-mark.png"
+        : variant.assets.androidMonochromeIcon,
     },
     // JS back dispatch needs RN's Android 16 shim and withAndroidPredictiveBackCompat on Android 13-15.
     predictiveBackGestureEnabled: true,
     // expo-sensors declares this for its pedometer, which the app does not use.
     blockedPermissions: ["android.permission.ACTIVITY_RECOGNITION"],
-    intentFilters: [
-      {
-        action: "VIEW",
-        autoVerify: true,
-        data: [{ scheme: "https", host: HOSTED_APP_HOST, pathPrefix: "/threads/" }],
-        category: ["BROWSABLE", "DEFAULT"],
-      },
-    ],
+    intentFilters: isAndroidPersonalBuild
+      ? []
+      : [
+          {
+            action: "VIEW",
+            autoVerify: true,
+            data: [{ scheme: "https", host: HOSTED_APP_HOST, pathPrefix: "/threads/" }],
+            category: ["BROWSABLE", "DEFAULT"],
+          },
+        ],
   },
   web: {
     favicon: variant.assets.appIcon,
@@ -401,9 +430,12 @@ const config: ExpoConfig = {
     [
       "expo-notifications",
       {
-        icon: variant.assets.androidNotificationIcon,
+        icon: isAndroidPersonalBuild
+          ? "./assets/core-notification.png"
+          : variant.assets.androidNotificationIcon,
         color: variant.assets.androidNotificationColor,
         mode: APP_VARIANT === "development" ? "development" : "production",
+        enableRemoteNotifications: !isIosPersonalTeamBuild && !isAndroidPersonalBuild,
       },
     ],
     // Gate Clerk here: withoutIosPersonalTeamCapabilities runs too early to strip its entitlement.
@@ -413,23 +445,17 @@ const config: ExpoConfig = {
       "expo-quick-actions",
       {
         androidIcons: {
-          shortcut_icon: {
-            foregroundImage: variant.assets.androidAdaptiveForeground,
-            backgroundColor: variant.assets.androidAdaptiveBackgroundColor,
-            ...(variant.assets.androidAdaptiveBackgroundImage
-              ? { backgroundImage: variant.assets.androidAdaptiveBackgroundImage }
-              : {}),
-          },
+          shortcut_icon: androidIcon,
         },
       },
     ],
     [
       "expo-audio",
       {
-        microphonePermission:
-          APP_VARIANT === "community"
-            ? "允许 Core使用麦克风进行语音输入。"
-            : "Allow Core to use your microphone for voice input.",
+        microphonePermission: appCopy(
+          "Allow Core to use your microphone for voice input.",
+          "允许 Core 使用麦克风进行语音输入。",
+        ),
         recordAudioAndroid: true,
         enableBackgroundPlayback: false,
         enableBackgroundRecording: false,
@@ -438,10 +464,10 @@ const config: ExpoConfig = {
     [
       "expo-camera",
       {
-        cameraPermission:
-          APP_VARIANT === "community"
-            ? "允许 Core使用相机，以便扫描配对二维码。"
-            : "Allow Core to access your camera so you can scan pairing QR codes.",
+        cameraPermission: appCopy(
+          "Allow Core to access your camera so you can scan pairing QR codes.",
+          "允许 Core 使用相机，扫描电脑上的配对二维码。",
+        ),
         microphonePermission: false,
         barcodeScannerEnabled: true,
         recordAudioAndroid: false,
@@ -452,28 +478,34 @@ const config: ExpoConfig = {
       {
         photosPermission: false,
         // `false` makes this plugin add RECORD_AUDIO to blockedPermissions, breaking Android dictation.
-        microphonePermission:
-          APP_VARIANT === "community"
-            ? "允许 Core使用麦克风进行语音输入。"
-            : "Allow Core to use your microphone for voice input.",
+        microphonePermission: appCopy(
+          "Allow Core to use your microphone for voice input.",
+          "允许 Core 使用麦克风进行语音输入。",
+        ),
       },
     ],
     [
       "expo-splash-screen",
       {
-        image: variant.assets.splashIcon,
+        image: splashIcon,
         resizeMode: "contain",
         backgroundColor: "#ffffff",
         imageWidth: 220,
         dark: {
-          image: variant.assets.splashIcon,
+          image: isPersonalRelease ? "./assets/core-light.png" : splashIcon,
           backgroundColor: "#0a0a0a",
         },
         android: {
           // Android 12+ masks the central two thirds of the 288dp canvas; adaptive layers avoid clipped corners.
-          image: variant.assets.androidSplashIcon,
-          imageWidth: 288,
-          dark: { image: variant.assets.androidSplashIcon },
+          image: isAndroidPersonalBuild
+            ? "./assets/core-mark.png"
+            : variant.assets.androidSplashIcon,
+          imageWidth: isAndroidPersonalBuild ? 202 : 288,
+          dark: {
+            image: isAndroidPersonalBuild
+              ? "./assets/core-light.png"
+              : variant.assets.androidSplashIcon,
+          },
         },
       },
     ],
@@ -482,6 +514,10 @@ const config: ExpoConfig = {
       {
         android: {
           minSdkVersion: 24,
+          ...(isAndroidPersonalBuild && {
+            enableMinifyInReleaseBuilds: true,
+            enableShrinkResourcesInReleaseBuilds: true,
+          }),
           // SDK 58 lacks Kotlin 2.3's runtime-inert annotation. R8 needs explicit InputMerger constructors for widgets.
           extraProguardRules: [
             "-dontwarn kotlin.MustUseReturnValues",
@@ -502,7 +538,10 @@ const config: ExpoConfig = {
     // Compile out the unused pedometer to avoid an iOS motion purpose string.
     ["expo-sensors", { motionPermission: false }],
     // Mods run in reverse order; expo-widgets must create and wipe the target before assets are added.
-    ...(!isIosPersonalTeamBuild ? ["./plugins/withWidgetLogoAsset.cjs", widgetsPlugin] : []),
+    ...(!isIosPersonalTeamBuild && !isAndroidPersonalBuild
+      ? ["./plugins/withWidgetLogoAsset.cjs", widgetsPlugin]
+      : []),
+    ...(isAndroidPersonalBuild ? ["./plugins/withPersonalAndroid.cjs"] : []),
     "./plugins/withAndroidNetworkSecurityConfig.cjs",
     "./plugins/withAndroidGradleHeap.cjs",
     "./plugins/withAndroidInputBackground.cjs",
@@ -520,29 +559,35 @@ const config: ExpoConfig = {
       process.env.T3CODE_FEATURE_SECRETS?.trim().toLowerCase() ?? "",
     ),
     iosPersonalTeamBuild: isIosPersonalTeamBuild,
+    ...(isAndroidPersonalBuild && { androidPersonalBuild: true }),
     relay: {
-      url: repoEnv.T3CODE_RELAY_URL ?? null,
+      url: isPersonalRelease ? null : (repoEnv.T3CODE_RELAY_URL ?? null),
     },
     clerk: {
-      publishableKey: repoEnv.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY ?? null,
-      jwtTemplate: repoEnv.EXPO_PUBLIC_CLERK_JWT_TEMPLATE ?? null,
+      publishableKey: isPersonalRelease
+        ? null
+        : (repoEnv.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY ?? null),
+      jwtTemplate: isPersonalRelease ? null : (repoEnv.EXPO_PUBLIC_CLERK_JWT_TEMPLATE ?? null),
     },
     // Clerk reads these exact names at prebuild. Omit unset values: manifest null becomes truthy {}.
-    EXPO_PUBLIC_CLERK_GOOGLE_WEB_CLIENT_ID: repoEnv.EXPO_PUBLIC_CLERK_GOOGLE_WEB_CLIENT_ID,
-    EXPO_PUBLIC_CLERK_GOOGLE_IOS_CLIENT_ID: repoEnv.EXPO_PUBLIC_CLERK_GOOGLE_IOS_CLIENT_ID,
-    EXPO_PUBLIC_CLERK_GOOGLE_ANDROID_CLIENT_ID: repoEnv.EXPO_PUBLIC_CLERK_GOOGLE_ANDROID_CLIENT_ID,
-    EXPO_PUBLIC_CLERK_GOOGLE_IOS_URL_SCHEME: repoEnv.EXPO_PUBLIC_CLERK_GOOGLE_IOS_URL_SCHEME,
+    ...(!isPersonalRelease && {
+      EXPO_PUBLIC_CLERK_GOOGLE_WEB_CLIENT_ID: repoEnv.EXPO_PUBLIC_CLERK_GOOGLE_WEB_CLIENT_ID,
+      EXPO_PUBLIC_CLERK_GOOGLE_IOS_CLIENT_ID: repoEnv.EXPO_PUBLIC_CLERK_GOOGLE_IOS_CLIENT_ID,
+      EXPO_PUBLIC_CLERK_GOOGLE_ANDROID_CLIENT_ID:
+        repoEnv.EXPO_PUBLIC_CLERK_GOOGLE_ANDROID_CLIENT_ID,
+      EXPO_PUBLIC_CLERK_GOOGLE_IOS_URL_SCHEME: repoEnv.EXPO_PUBLIC_CLERK_GOOGLE_IOS_URL_SCHEME,
+    }),
     observability: {
       tracesUrl: null,
       tracesDataset: null,
       tracesToken: null,
     },
     eas: {
-      projectId: "d763fcb8-d37c-41ea-a773-b54a0ab4a454",
+      ...(!isPersonalRelease && { projectId: "d763fcb8-d37c-41ea-a773-b54a0ab4a454" }),
       observe: { endpointUrl: observeEndpointUrl },
     },
   },
-  owner: "pingdotgg",
+  ...(!isPersonalRelease && { owner: "pingdotgg" }),
   experiments: {
     // Metro only runs babel-plugin-react-compiler when this is set; see src/reactCompilerCoverage.test.ts.
     reactCompiler: true,

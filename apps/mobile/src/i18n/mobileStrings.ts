@@ -631,8 +631,8 @@ const ZH_CN_MESSAGES = {
   "Create revert {0}": "创建回退{0}",
 
   "Scanned QR code was not recognized.": "无法识别扫描的二维码。",
-  "For machines on your local network or tailnet. The machine keeps its own provider credentials.":
-    "用于本地网络或 tailnet 中的机器。各机器自行保存提供方凭据。",
+  "Check the address before connecting. Use a trusted network and keep Core running on your computer.":
+    "连接前请核对电脑地址。请使用可信网络，并保持电脑上的 Core 运行。",
   "Disable word wrap": "关闭自动换行",
   "Enable word wrap": "开启自动换行",
   "Copy preview": "复制预览",
@@ -1078,19 +1078,19 @@ const ZH_CN_MESSAGES = {
   "Expires in {0} days": "{0} 天后过期",
   "{0} froze for {1}s": "{0} 停顿了 {1} 秒",
   "Its CPU is overloaded (load {0} on {1} cores).": "其 CPU 负载过高（{1} 个核心上的负载为 {0}）。",
-  "T3 Code on {0} was too busy to answer.": "{0} 上的 T3 Code 太忙，未能响应。",
+  "Core on {0} was too busy to answer.": "{0} 上的 Core 太忙，未能响应。",
   "Connection failed. Reason: {0}": "连接失败。原因：{0}",
   "Failed to connect. Reconnecting... Reason: {0}": "连接失败，正在重新连接…原因：{0}",
   "Available · Relay online": "可用 · 中继在线",
   "Available · Checking relay status...": "可用 · 正在检查中继状态…",
   "Available · Relay status unknown": "可用 · 中继状态未知",
   "Relay is offline.": "中继已离线。",
-  "Offline for a while, so its T3 Connect tunnel was removed. Start T3 Code on that computer and update it to the latest version to reconnect.":
-    "由于离线了一段时间，其 T3 Connect 隧道已被移除。请在该电脑上启动 T3 Code 并更新到最新版本以重新连接。",
+  "Offline for a while, so its T3 Connect tunnel was removed. Start Core on that computer and update it to the latest version to reconnect.":
+    "由于离线了一段时间，其 T3 Connect 隧道已被移除。请在该电脑上启动 Core 并更新到最新版本以重新连接。",
   "This client is not supported by this server. Update your app or use a compatible release to connect to {0}.":
     "此服务器不支持当前客户端。请更新应用或使用兼容版本以连接到 {0}。",
-  "This client requires a newer server. Update T3 Code on {0} to connect.":
-    "此客户端需要较新版本的服务器。请更新 {0} 上的 T3 Code 以连接。",
+  "This client requires a newer server. Update Core on {0} to connect.":
+    "此客户端需要较新版本的服务器。请更新 {0} 上的 Core 以连接。",
   'Failed to update "{0}"': "更新“{0}”失败",
   'Failed to remove "{0}"': "移除“{0}”失败",
   "This connection cannot change projects in {0}.": "此连接无法更改 {0} 中的项目。",
@@ -1107,16 +1107,16 @@ const ZH_CN_MESSAGES = {
   "Path: {0}": "路径：{0}",
   "Environment: {0}": "环境：{0}",
   "This removes {0} grouped project entries.": "这会移除 {0} 个分组项目条目。",
-  "Those threads and any archived threads are deleted from T3 Code. Provider sessions are kept.":
-    "这些对话及所有已归档对话将从 T3 Code 中删除。提供商会话将保留。",
-  "Any archived threads are deleted from T3 Code. Provider sessions are kept.":
-    "所有已归档对话将从 T3 Code 中删除。提供商会话将保留。",
-  "This removes only the project entries, not the files on disk.":
-    "这只会移除项目条目，不会删除磁盘上的文件。",
+  "All threads in the selected entries, including child and archived threads, will be removed from Core. Queued, running, or waiting work will be cancelled.":
+    "Core 会移除所选条目中的全部对话，包括子对话和已归档的对话。排队中、执行中或等待中的任务都会取消。",
+  "Removing an entry does not directly delete the project folder. Your cleanup settings may remove Core-managed Git worktrees; save any files you need outside those worktrees first.":
+    "移除条目不会直接删除项目文件夹。清理设置可能会移除由 Core 管理的 Git 工作树，请先将要保留的文件另存到工作树以外的位置。",
+  "Core may remove its copies of chat attachments. Core does not ask your provider to delete its history.":
+    "Core 可能会移除自己保存的对话附件副本。Agent 服务端的对话记录会保留。",
   "Other entries in this grouped project are unaffected.": "此分组项目中的其他条目不受影响。",
   "This action cannot be undone.": "此操作无法撤销。",
   "{0} tunnel": "{0} 的隧道",
-  "T3 Code on {0}": "{0} 上的 T3 Code",
+  "Core on {0}": "{0} 上的 Core",
   "{0} · Failed": "{0} · 失败",
   "{0} · Not checked": "{0} · 未检查",
   Cause: "原因",
@@ -1127,30 +1127,30 @@ const ZH_CN_MESSAGES = {
   "App version": "应用版本",
   "Host version": "主机版本",
   "Trace ID": "跟踪 ID",
-  "Connect this device to the internet. T3 Code reconnects on its own.":
-    "请将此设备连接到互联网。T3 Code 会自动重新连接。",
-  "Wait a moment. T3 Code retries on its own.": "请稍等。T3 Code 会自动重试。",
-  "If it keeps waiting, reload or restart T3 Code on this device.":
-    "如果一直在等待，请重新加载或重启此设备上的 T3 Code。",
-  "Update T3 Code on {0}.": "请更新 {0} 上的 T3 Code。",
+  "Connect this device to the internet. Core reconnects on its own.":
+    "请将此设备连接到互联网。Core 会自动重新连接。",
+  "Wait a moment. Core retries on its own.": "请稍等。Core 会自动重试。",
+  "If it keeps waiting, reload or restart Core on this device.":
+    "如果一直在等待，请重新加载或重启此设备上的 Core。",
+  "Update Core on {0}.": "请更新 {0} 上的 Core。",
   "Turn on automatic date and time on this device and on {0}, then retry.":
     "请在此设备和 {0} 上开启自动设置日期和时间，然后重试。",
   "Check that this device is signed in to the same T3 Connect account as the host.":
     "请确认此设备与主机登录的是同一个 T3 Connect 账号。",
   "On {0}, open Settings > Sharing & access and turn T3 Connect on.":
     "请在 {0} 上打开设置 > 共享与访问，并开启 T3 Connect。",
-  "Wait a minute. T3 Code retries on its own.": "请等待一分钟。T3 Code 会自动重试。",
+  "Wait a minute. Core retries on its own.": "请等待一分钟。Core 会自动重试。",
   "On {0}, check Settings > Sharing & access or run `t3 connect status`.":
     "请在 {0} 上检查设置 > 共享与访问，或运行 `t3 connect status`。",
-  "Wait a few minutes. T3 Code retries on its own.": "请等待几分钟。T3 Code 会自动重试。",
+  "Wait a few minutes. Core retries on its own.": "请等待几分钟。Core 会自动重试。",
   "If it keeps failing, copy the diagnostics and report it.":
     "如果仍然失败，请复制诊断信息并报告问题。",
-  "Make sure {0} is awake and T3 Code is running on it.": "请确认 {0} 未休眠且正在运行 T3 Code。",
+  "Make sure {0} is awake and Core is running on it.": "请确认 {0} 未休眠且正在运行 Core。",
   "A VPN or Tailscale exit node on {0} can block the tunnel (port 7844). Turn it off or allow the tunnel.":
     "{0} 上的 VPN 或 Tailscale 出口节点可能会阻止隧道连接（端口 7844）。请将其关闭或允许隧道连接。",
-  "Open or restart T3 Code on {0}.": "请打开或重启 {0} 上的 T3 Code。",
+  "Open or restart Core on {0}.": "请打开或重启 {0} 上的 Core。",
   "Make sure {0} is awake and online.": "请确认 {0} 未休眠且已联网。",
-  "Restart T3 Code on this device.": "请重启此设备上的 T3 Code。",
+  "Restart Core on this device.": "请重启此设备上的 Core。",
   "If it keeps failing, remove {0} from this device and add it again.":
     "如果仍然失败，请从此设备中移除 {0}，然后重新添加。",
   "Sign out of T3 Connect and sign in again.": "请退出 T3 Connect，然后重新登录。",
@@ -1161,7 +1161,7 @@ const ZH_CN_MESSAGES = {
     "此设备上的 VPN、防火墙或 DNS 过滤器可能会阻止隧道连接。",
   "Try another network, or add a direct route such as a Tailscale address.":
     "请尝试其他网络，或添加 Tailscale 地址等直连路线。",
-  "Make sure T3 Code is running on {0}.": "请确认 {0} 上正在运行 T3 Code。",
+  "Make sure Core is running on {0}.": "请确认 {0} 上正在运行 Core。",
   "Retry. If it keeps failing, copy the diagnostics.": "请重试。如果仍然失败，请复制诊断信息。",
 
   Update: "更新",
@@ -1358,6 +1358,10 @@ const ZH_CN_MESSAGES = {
   "Reconnect or ask someone with write access to retry.": "请重新连接，或请有写入权限的人重试。",
   "Writing a guide requires a connection and write access.": "编写导览需要连接环境并具有写入权限。",
   "The environment request failed.": "环境请求失败。",
+  "The environment credential is invalid.": "授权已失效，请重新配对",
+  "The environment credential does not grant the required access.": "当前授权不包含所需权限",
+  "The environment rejected the authentication request.": "电脑拒绝了身份验证请求",
+  "The environment endpoint could not be found.": "找不到连接地址",
   "Couldn't advance the list. Try again.": "无法继续加载列表，请重试。",
 
   "Could not start the review guide.": "无法启动审查导览。",
@@ -1431,6 +1435,10 @@ const ZH_CN_MESSAGES = {
   "Even pace: {0}% left by now": "均匀使用进度：此时应剩余 {0}%",
   "Connecting to {0}...": "正在连接 {0}…",
   "Reconnecting to {0}...": "正在重新连接 {0}…",
+  "Reconnecting to {0}": "正在重新连接 {0}",
+  "Reconnecting {0} environments": "正在重新连接 {0} 个环境",
+  "Syncing threads...": "正在同步会话…",
+  "Loading threads...": "正在加载会话…",
   "{0} is unavailable": "{0} 不可用",
   "{0} is disconnected": "{0} 已断开连接",
   "The app will keep retrying automatically. {0}": "应用将继续自动重试。{0}",
@@ -1528,21 +1536,21 @@ const ZH_CN_MESSAGES = {
   "Auto-merge pending ({0})": "等待自动合并（{0}）",
   "Checking stack…": "正在检查堆栈…",
   "Reconnect to merge": "重新连接以合并",
-  "{0} runs an older T3 Code": "{0} 正在运行较旧版本的 T3 Code",
+  "{0} runs an older Core": "{0} 正在运行较旧版本的 Core",
   "{0} is not linked to your T3 Connect account": "{0} 未关联到你的 T3 Connect 账户",
   "{0}'s tunnel is still being set up": "{0} 的隧道仍在设置中",
   "T3 Connect is not turned on for {0}": "{0} 尚未开启 T3 Connect",
   "{0}'s tunnel is offline": "{0} 的隧道已离线",
-  "Tunnel works, but T3 Code on {0} did not answer": "隧道正常，但 {0} 上的 T3 Code 没有响应",
-  "T3 Code on {0} sent an unexpected answer": "{0} 上的 T3 Code 返回了意外响应",
+  "Tunnel works, but Core on {0} did not answer": "隧道正常，但 {0} 上的 Core 没有响应",
+  "Core on {0} sent an unexpected answer": "{0} 上的 Core 返回了意外响应",
   "{0}'s tunnel address did not resolve": "无法解析 {0} 的隧道地址",
   "Secure connection to {0}'s tunnel failed": "无法安全连接到 {0} 的隧道",
   "{0}'s tunnel refused the connection": "{0} 的隧道拒绝了连接",
   "{0} did not answer in time": "{0} 未及时响应",
   "This device can't reach {0}'s tunnel": "此设备无法连接到 {0} 的隧道",
   "T3 Connect could not reach {0}'s tunnel": "T3 Connect 无法连接到 {0} 的隧道",
-  "T3 Code on {0} did not accept this device": "{0} 上的 T3 Code 未接受此设备",
-  "T3 Code on {0} did not answer": "{0} 上的 T3 Code 没有响应",
+  "Core on {0} did not accept this device": "{0} 上的 Core 未接受此设备",
+  "Core on {0} did not answer": "{0} 上的 Core 没有响应",
   "This device is offline": "此设备已离线",
   "This device is still loading its T3 Connect sign-in": "此设备仍在加载 T3 Connect 登录信息",
   "This device's clock is off": "此设备的时钟不准确",
@@ -2278,6 +2286,7 @@ const ZH_CN_MESSAGES = {
   "Applies to the route marked In use. Other routes may have different permissions and have not been checked.":
     "适用于标记为“使用中”的连接路径。其他路径可能具有不同权限，尚未检查。",
   "Add route": "添加连接路径",
+  "Primary address": "首选连接地址",
   "In use": "使用中",
   "Check for updates": "检查更新",
   "Scheduled task": "计划任务",
@@ -2767,6 +2776,7 @@ const ZH_CN_MESSAGES = {
   Rename: "重命名",
   Copy: "复制",
   Menu: "菜单",
+  "Playback position": "播放进度",
   "Back 15 seconds": "后退 15 秒",
   "Loading…": "正在加载…",
   Pause: "暂停",
@@ -2958,10 +2968,20 @@ const ZH_CN_MESSAGES = {
   "Reconnect environment": "重新连接环境",
   "Remove environment": "移除环境",
   "Reach your machines from anywhere, no network setup.": "随时随地访问你的机器，无需配置网络。",
-  "Or enter it": "或手动输入",
+  "Could not read saved connections": "无法读取已保存的连接",
+  "Unlock your device and try again. If the problem persists, restart the app.":
+    "请先解锁设备再重试。若仍无法读取，请重启应用。",
+  "Connect to Core": "连接电脑上的 Core",
+  "On your computer, open Settings → Sharing & access. Enable network access and create a pairing link.":
+    "在同一局域网内，打开电脑端「设置 → 设备共享与访问」，启用网络访问，重启后点「创建链接」。",
+  "Scan or paste a link": "扫码或粘贴链接",
+  "Paste a pairing link or enter the address and code": "粘贴链接，或填写地址和配对码",
+  "Copy the complete pairing link from Core.": "请在电脑端 Core 复制完整的配对链接。",
+  "One-time code": "一次性配对码",
+  "Code added from link": "已从链接填入",
+  "Scan again": "重新扫描",
   "Tap to scan": "轻点扫描",
-  "Scan the code from t3 pair or desktop Connections settings":
-    "扫描 t3 pair 命令或桌面端连接设置中的二维码",
+  "Scan a link from Settings → Sharing & access in Core": "电脑端 Core → 设置 → 设备共享与访问",
   "Or use the managed relay": "或使用托管中继",
   Off: "关闭",
   "Read PRs": "读取拉取请求",
@@ -3116,6 +3136,9 @@ const ZH_CN_MESSAGES = {
   App: "应用",
   Appearance: "外观",
   "Approval needed": "需要批准",
+  "File change": "修改文件",
+  "Permission request": "权限请求",
+  "App access request": "应用访问请求",
   Approval: "待批准",
   Archive: "归档",
   "Archived thread options": "归档任务选项",
@@ -3145,7 +3168,7 @@ const ZH_CN_MESSAGES = {
   "Camera permission is required to scan a QR code.": "扫描二维码需要相机权限。",
   Cancel: "取消",
   "Cancel new task": "取消新任务",
-  "Cancel thread settings": "取消任务设置",
+  "Cancel thread settings": "取消对话设置",
   Catalog: "目录",
   "Changed files": "已更改文件",
   "Choose project": "选择项目",
@@ -3453,6 +3476,8 @@ const ZH_CN_MESSAGES = {
   Supervised: "监督模式",
   System: "跟随系统",
   "Syncing messages...": "正在同步消息…",
+  "Syncing messages…": "正在同步消息…",
+  "Loading messages…": "正在读取消息…",
   Transcribing: "正在转写",
   "Storage unavailable": "存储不可用",
   "Submit answers": "提交回答",
@@ -3505,7 +3530,7 @@ const ZH_CN_MESSAGES = {
   "This thread still needs attention. Resolve or interrupt it first, then try again.":
     "此任务仍需处理，请先解决或中断后重试。",
   "Thread list options": "任务列表选项",
-  "Thread settings": "任务设置",
+  "Thread settings": "对话设置",
   "Thread unavailable": "任务不可用",
   Threads: "任务",
   Totals: "汇总",
@@ -3540,7 +3565,7 @@ const ZH_CN_MESSAGES = {
   "Warning: this is the default branch.": "警告：这是默认分支。",
   Wake: "唤醒",
   "Wake thread": "唤醒任务",
-  "What should we build": "想要构建什么",
+  "What should we build": "想在这个项目里做什么？",
   "Word break": "自动换行",
   "work log": "工作日志",
   "Working for": "已运行",
@@ -3888,6 +3913,14 @@ const ZH_CN_MESSAGES = {
 } as const satisfies Readonly<Record<string, string>>;
 
 function translateDynamicMessage(value: string): string | null {
+  const retryHost = /^(?:Failed to connect\. Retrying|Reconnecting to) (.+?)\.{3}$/.exec(value);
+  if (retryHost) return "正在重连 " + retryHost[1] + "…";
+  const approveDevice = /^Waiting for (.+) to approve this device$/.exec(value);
+  if (approveDevice) return "等待 " + approveDevice[1] + " 允许连接";
+  const disconnected = /^(.+) is not connected$/.exec(value);
+  if (disconnected) return disconnected[1] + " 未连接";
+  const failedHost = /^Failed to connect to (.+?)(?:: (.+))?$/.exec(value);
+  if (failedHost) return "无法连接 " + failedHost[1] + (failedHost[2] ? " · " + failedHost[2] : "");
   const archivedProject = /^(.+) is still archived\. Try again later\.$/.exec(value);
   if (archivedProject) return `${archivedProject[1]} 仍处于归档状态，请稍后重试。`;
   const projectUpdate = /^Failed to update "(.+)"$/.exec(value);
@@ -3964,7 +3997,8 @@ function translateDynamicMessage(value: string): string | null {
   if (createRepositoryFailure) return `无法创建 ${createRepositoryFailure[1]} 仓库`;
 
   const updatingProviders = /^Updating (\d+) providers…$/.exec(value);
-  if (updatingProviders) return `正在更新 ${updatingProviders[1]} 个服务提供方…`;
+  if (updatingProviders)
+    return `正在更新 ${updatingProviders[1]} 个${isCoreMobile() ? "Agent" : "服务提供方"}…`;
   const updatingEnvironments = /^Updating (\d+) environments…$/.exec(value);
   if (updatingEnvironments) return `正在更新 ${updatingEnvironments[1]} 个环境…`;
   const updatingSource = /^Updating (.+)…$/.exec(value);
@@ -4178,7 +4212,7 @@ function translateDynamicMessage(value: string): string | null {
   }
 
   const noThreads = /^No threads matching "(.+)"\.$/.exec(value);
-  if (noThreads) return `没有与“${noThreads[1]}”匹配的任务。`;
+  if (noThreads) return `没有与“${noThreads[1]}”匹配的${isCoreMobile() ? "会话" : "任务"}。`;
 
   const showMore = /^Show more \((\d+) settled hidden\)$/.exec(value);
   if (showMore) return `显示更多（已隐藏 ${showMore[1]} 个已收起任务）`;
@@ -4211,6 +4245,36 @@ function translateDynamicMessage(value: string): string | null {
   return null;
 }
 
+const isCoreMobile = () => process.env.EXPO_PUBLIC_CORE_MOBILE === "1";
+const CORE_LABELS: Readonly<Record<string, string>> = {
+  Chats: "会话",
+  "Core, Threads": "Core，会话",
+  Providers: "Agent 与账号",
+  Provider: "Agent",
+  "Manage providers": "管理 Agent 与账号",
+  "Client Storage": "设备存储",
+  "Source control": "Git",
+  "New thread": "新对话",
+  "New chat": "新对话",
+  "New task": "新对话",
+  "Scheduled tasks": "定时任务",
+  "Git controls": "Git 与工作树",
+  Connections: "设备共享与访问",
+  Environments: "设备共享与访问",
+  "Add environment": "连接电脑",
+  "T3 Code": "Core",
+};
+
+function translateCatalogMessage(source: string, translated: string) {
+  if (!isCoreMobile()) return translated;
+  const label = translated
+    .replaceAll("T3 Code", "Core")
+    .replace(/服务提供方|服务提供商|提供商|提供方/g, "Agent");
+  return /\bthreads?\b/i.test(source) && !/\btasks?\b/i.test(source)
+    ? label.replaceAll("任务", "会话")
+    : label;
+}
+
 export function localizeMobileString(value: string, locale: MobileLocale = MOBILE_LOCALE): string {
   if (locale !== "zh-CN") return value;
 
@@ -4219,9 +4283,15 @@ export function localizeMobileString(value: string, locale: MobileLocale = MOBIL
   const source = value.trim();
   if (!source) return value;
 
-  const translated = Object.hasOwn(ZH_CN_MESSAGES, source)
-    ? (ZH_CN_MESSAGES as Readonly<Record<string, string>>)[source]
-    : translateDynamicMessage(source);
+  const translated =
+    isCoreMobile() && Object.hasOwn(CORE_LABELS, source)
+      ? CORE_LABELS[source]
+      : Object.hasOwn(ZH_CN_MESSAGES, source)
+        ? translateCatalogMessage(
+            source,
+            (ZH_CN_MESSAGES as Readonly<Record<string, string>>)[source]!,
+          )
+        : translateDynamicMessage(source);
   return translated === undefined || translated === null
     ? value
     : `${leadingWhitespace}${translated}${trailingWhitespace}`;

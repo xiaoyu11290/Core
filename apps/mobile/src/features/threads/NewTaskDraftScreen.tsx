@@ -1,5 +1,6 @@
+import { newConversationTitle } from "../core/corePhone";
 import { formatMobileMessage } from "../../i18n/mobileDisplayStrings";
-import { localizeMobileString } from "../../i18n/mobileStrings";
+import { localizeMobileString, MOBILE_LOCALE } from "../../i18n/mobileStrings";
 import { DraftEnvironmentControl } from "./DraftEnvironmentControl";
 import { NativeScrollEdgeEffectsContext } from "../../native/NativeScrollViewMarker";
 import { DraftThreadHeader } from "./DraftThreadHeader";
@@ -776,9 +777,11 @@ export function NewTaskDraftScreen(props: {
           What should we build
         </Text>
         <View className="max-w-full flex-row items-center justify-center">
-          <Text className="text-2xl font-t3-medium tracking-tight text-foreground">
-            {formatMobileMessage("in {0}", [""])}
-          </Text>
+          {MOBILE_LOCALE === "en" ? (
+            <Text className="text-2xl font-t3-medium tracking-tight text-foreground">
+              {formatMobileMessage("in {0}", [""])}
+            </Text>
+          ) : null}
           <Pressable
             accessibilityHint={localizeMobileString("Opens the project picker")}
             accessibilityLabel={selectedProjectLabel ?? selectedProject.title}
@@ -795,7 +798,9 @@ export function NewTaskDraftScreen(props: {
               {selectedProjectLabel ?? selectedProject.title}
             </Text>
           </Pressable>
-          <Text className="text-2xl font-t3-medium tracking-tight text-foreground">?</Text>
+          {MOBILE_LOCALE === "en" ? (
+            <Text className="text-2xl font-t3-medium tracking-tight text-foreground">?</Text>
+          ) : null}
         </View>
       </View>
 
@@ -960,7 +965,7 @@ export function NewTaskDraftScreen(props: {
 
   if (!flow.selectedModel) {
     return (
-      <ThreadScreenFallback header={<AppBar title="New thread" onBack={goBack} />}>
+      <ThreadScreenFallback header={<AppBar title={newConversationTitle} onBack={goBack} />}>
         <View className="flex-1 justify-end gap-3 p-4">
           {environmentControl}
           <Text className="text-foreground-muted">

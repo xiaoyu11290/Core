@@ -5,11 +5,14 @@ import { localizeMobileString } from "../../i18n/mobileStrings";
 import * as Dialog from "../../components/ui/Dialog";
 import { ConnectionTraceId } from "./ConnectionTraceId";
 import { SymbolView } from "../../components/ui/AppSymbol";
-import { hasSavedBearerRoute } from "@t3tools/client-runtime/connection";
+import { connectionRoutes, hasSavedBearerRoute } from "@t3tools/client-runtime/connection";
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
 import { type EnvironmentId, resolveEnvironmentMachineKind } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import * as Cause from "effect/Cause";
+import * as Option from "effect/Option";
+import { environmentSession } from "../../state/session";
+import { environmentRowAddress } from "../settings/environmentSettingsDisplay";
 import { AsyncResult } from "effect/reactivity";
 import { useState } from "react";
 import { Platform, Pressable, View } from "react-native";
@@ -53,8 +56,16 @@ export function ConnectionEnvironmentRow(props: {
     updates: { readonly label: string; readonly displayUrl: string },
   ) => Promise<AtomCommandResult<unknown, unknown>>;
 }) {
-  const [label, setLabel] = useState(props.environment.environmentLabel);
-  const [url, setUrl] = useState(props.environment.displayUrl);
+  const [draft, setDraft] = useState<{ primary: string; label?: string; url?: string } | null>(
+    null,
+  );
+  const primary = props.environment.displayUrl;
+  const form = draft?.primary === primary ? draft : { primary };
+  const label = form.label ?? props.environment.environmentLabel;
+  const url = form.url ?? primary;
+  const prepared = useAtomValue(
+    environmentSession.preparedConnectionValueAtom(props.environment.environmentId),
+  );
   const serverConfig = useAtomValue(
     serverEnvironment.configValueAtom(props.environment.environmentId),
   );
@@ -68,6 +79,14 @@ export function ConnectionEnvironmentRow(props: {
     presentation,
   );
   const enabled = props.environment.isEnabled && !unsupported;
+  const routes = presentation ? connectionRoutes(presentation.entry) : [];
+  const address = environmentRowAddress(
+    primary,
+    routes,
+    enabled && props.environment.connectionState === "connected" && Option.isSome(prepared)
+      ? prepared.value.target
+      : null,
+  );
   const statusLabel = connectionStatusLabel(props.environment);
   const statusTraceId = enabled ? props.environment.connectionErrorTraceId : null;
   const hasConnectionFailure = enabled && props.environment.connectionError !== null;
@@ -87,6 +106,7 @@ export function ConnectionEnvironmentRow(props: {
       displayUrl: url.trim(),
     });
     if (AsyncResult.isSuccess(result)) {
+      setDraft(null);
       props.onToggle();
       return;
     }
@@ -131,9 +151,9 @@ export function ConnectionEnvironmentRow(props: {
               {props.environment.environmentLabel}
             </Text>
           </View>
-          {!props.environment.isRelayManaged && props.environment.displayUrl.trim() ? (
+          {!props.environment.isRelayManaged && address.trim() ? (
             <Text localize={false} className="text-xs text-foreground-muted" numberOfLines={1}>
-              {props.environment.displayUrl}
+              {address}
             </Text>
           ) : null}
           {diagnosis ? (
@@ -236,17 +256,17 @@ export function ConnectionEnvironmentRow(props: {
                 autoCorrect={false}
                 placeholder="My MacBook"
                 value={label}
-                onChangeText={setLabel}
+                onChangeText={(value) => setDraft({ ...form, label: value })}
               />
 
               <ConnectionFormField
-                label="URL"
+                label={routes.length > 1 ? "Primary address" : "URL"}
                 autoCapitalize="none"
                 autoCorrect={false}
                 keyboardType="url"
-                placeholder="192.168.1.100:8080"
+                placeholder="192.168.1.100:3773"
                 value={url}
-                onChangeText={setUrl}
+                onChangeText={(value) => setDraft({ ...form, url: value })}
               />
             </>
           )}

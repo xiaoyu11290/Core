@@ -75,16 +75,15 @@ async function availableSharing(signal: AbortSignal) {
   return Sharing;
 }
 
-async function createCachedAttachmentFile(attachment: AttachmentFileMetadata) {
-  const { Directory, File, Paths } = await import("expo-file-system");
-  const cache = new Directory(Paths.cache, ATTACHMENT_DOWNLOAD_DIRECTORY);
-  cache.create({ idempotent: true, intermediates: true });
-  const now = Date.now();
+let lastSweep: number | undefined;
+
+function sweepDownloads(cache: Directory, now: number, DirectoryClass: typeof Directory) {
+  lastSweep = now;
   try {
     for (const entry of cache.list()) {
       const match = DOWNLOAD_DIRECTORY_NAME.exec(entry.name);
       if (
-        entry instanceof Directory &&
+        entry instanceof DirectoryClass &&
         match &&
         Number(match[1]) < now - DOWNLOAD_RETENTION_MS &&
         !activeDirectories.has(entry.uri)
@@ -94,6 +93,26 @@ async function createCachedAttachmentFile(attachment: AttachmentFileMetadata) {
     }
   } catch (error) {
     console.warn("[attachment-downloads] could not inspect cached files", error);
+  }
+}
+
+export async function pruneExpiredAttachmentDownloads() {
+  try {
+    const { Directory, Paths } = await import("expo-file-system");
+    const cache = new Directory(Paths.cache, ATTACHMENT_DOWNLOAD_DIRECTORY);
+    if (cache.exists) sweepDownloads(cache, Date.now(), Directory);
+  } catch (error) {
+    console.warn("[attachment-downloads] could not inspect cached files", error);
+  }
+}
+
+async function createCachedAttachmentFile(attachment: AttachmentFileMetadata) {
+  const { Directory, File, Paths } = await import("expo-file-system");
+  const cache = new Directory(Paths.cache, ATTACHMENT_DOWNLOAD_DIRECTORY);
+  cache.create({ idempotent: true, intermediates: true });
+  const now = Date.now();
+  if (lastSweep === undefined || now < lastSweep || now - lastSweep >= 60 * 60_000) {
+    sweepDownloads(cache, now, Directory);
   }
 
   const directory = new Directory(cache, `${now}-${uuidv4()}`);

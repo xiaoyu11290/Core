@@ -4,6 +4,11 @@ import {
   type ProviderAuthDisplayError,
 } from "../../i18n/providerAuthMessages";
 import { localizeMobileString, MOBILE_LOCALE } from "../../i18n/mobileStrings";
+import { ProviderIcon } from "../../components/ProviderIcon";
+import { corePhone } from "../core/corePhone";
+import { agentStatus, coreAgentDirectory } from "../core/coreAgents";
+import { Action, Badge, Glyph, Rule, Section, Touch, ui, useCoreTheme } from "../core/CoreUI";
+import { actionFailed, useSingleAction } from "../core/coreQueries";
 import { formatMobileMessage } from "../../i18n/mobileDisplayStrings";
 import * as Dialog from "../../components/ui/Dialog";
 import {
@@ -13,6 +18,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import {
   AuthProvidersManageScope,
+  AuthOrchestrationReadScope,
   isManagedDriverAllowed,
   type ProviderAuthResponse,
   type ServerProvider,
@@ -32,7 +38,11 @@ import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { environmentPresentations } from "../../state/presentation";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
-import { useEnvironmentsWithScope } from "../../state/session";
+import {
+  readEnvironmentScope,
+  useEnvironmentScope,
+  useEnvironmentsWithScope,
+} from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActionRow";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
@@ -49,7 +59,7 @@ export function SettingsProviderAccountsRouteScreen() {
   const providersByEnvironment = useAtomValue(environmentPresentations.providersByEnvironmentAtom);
   const insets = useSafeAreaInsets();
   return (
-    <SettingsScreen title="Providers" menus={[environmentMenu]}>
+    <SettingsScreen title={corePhone ? "Agent 与账号" : "Providers"} menus={[environmentMenu]}>
       <ScreenScrollView
         className="flex-1"
         contentInsetAdjustmentBehavior="automatic"
@@ -65,7 +75,13 @@ export function SettingsProviderAccountsRouteScreen() {
               title={environment.label}
               localizeTitle={false}
             >
-              {!permittedEnvironments.has(environment.environmentId) ? (
+              {corePhone ? (
+                <CoreAccounts
+                  environment={environment}
+                  providers={providersByEnvironment.get(environment.environmentId) ?? []}
+                  manage={permittedEnvironments.has(environment.environmentId)}
+                />
+              ) : !permittedEnvironments.has(environment.environmentId) ? (
                 <View className="gap-1 p-4">
                   <Text className="text-base text-foreground">Limited permissions</Text>
                   <Text localize={false} className="text-sm text-foreground-muted">
@@ -86,6 +102,196 @@ export function SettingsProviderAccountsRouteScreen() {
         )}
       </ScreenScrollView>
     </SettingsScreen>
+  );
+}
+
+function CoreAccounts({
+  environment,
+  providers,
+  manage,
+}: {
+  environment: SettingsTarget;
+  providers: readonly ServerProvider[];
+  manage: boolean;
+}) {
+  const { environmentId, serverConfig: config } = environment;
+  const { settings, managedPolicy } = config;
+  const theme = useCoreTheme();
+  const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
+  const [expanded, setExpanded] = useState<string | null>(null);
+  const [allModels, setAllModels] = useState(false);
+  const { pending, run } = useSingleAction();
+  const refresh = useAtomCommand(serverEnvironment.refreshProviders, { reportFailure: false });
+  const rows = coreAgentDirectory(providers, settings, managedPolicy);
+  const connected = rows.filter((p) => agentStatus(p, settings) === "已接入");
+  const rest = rows.filter((p) => !connected.includes(p));
+  const onRefresh = () =>
+    void run(async () => {
+      if (!readEnvironmentScope(environmentId, AuthOrchestrationReadScope)) return;
+      const result = await refresh({
+        environmentId,
+        input:
+          manage && readEnvironmentScope(environmentId, AuthProvidersManageScope)
+            ? { discoverAgents: true, reloadSecrets: true }
+            : {},
+      });
+      if (result._tag === "Failure") actionFailed("无法刷新 Agent", result.cause);
+    });
+  return (
+    <View style={{ padding: 15, gap: 8 }}>
+      <View style={ui.row}>
+        <Text localize={false} style={[ui.grow, ui.meta, { color: theme.muted }]}>
+          {manage
+            ? "沿用电脑上的 Agent、账号和模型设置。"
+            : "当前连接仅可查看。登录或切换账号需要电脑授权。"}
+        </Text>
+        <Action
+          compact
+          icon="arrow.clockwise"
+          title={pending ? "刷新中…" : manage ? "检测 Agent" : "刷新状态"}
+          onPress={onRefresh}
+          disabled={!canRead || pending}
+        />
+      </View>
+      {(
+        [
+          ["已接入", connected],
+          ["待配置与停用", rest],
+        ] as const
+      ).map(([label, group]) =>
+        group.length ? (
+          <View key={label}>
+            <Section title={label + " · " + group.length} />
+            {group.map((p, index) => {
+              const status = agentStatus(p, settings);
+              const open = expanded === p.instanceId;
+              const name =
+                p.displayName?.trim() ||
+                settings.providerInstances[p.instanceId]?.displayName ||
+                p.driver;
+              const hidden = new Set(
+                settings.providerModelPreferences?.[p.instanceId]?.hiddenModels ?? [],
+              );
+              const models = p.models.filter((model) => model.isCustom || !hidden.has(model.slug));
+              const version = p.installedVersion || p.version;
+              const canSignIn = manage && canManageProvider(p);
+              const claude = manage && !canSignIn && p.driver === CLAUDE_DRIVER;
+              return (
+                <View key={p.instanceId}>
+                  {index ? <Rule /> : null}
+                  <Touch
+                    label={name + "，" + status + "，" + models.length + " 个模型"}
+                    onPress={() => {
+                      setExpanded(open ? null : p.instanceId);
+                      setAllModels(false);
+                    }}
+                    selected={open}
+                    style={{ ...ui.row, paddingVertical: 12, minHeight: 60 }}
+                  >
+                    <View
+                      style={[
+                        ui.center,
+                        { width: 39, height: 39, borderRadius: 12, backgroundColor: theme.fill },
+                      ]}
+                    >
+                      <ProviderIcon
+                        provider={p.driver}
+                        instanceId={p.instanceId}
+                        iconUrl={p.iconUrl}
+                        size={22}
+                      />
+                    </View>
+                    <View style={[ui.grow, { gap: 2 }]}>
+                      <Text
+                        localize={false}
+                        numberOfLines={1}
+                        style={[ui.name, { color: theme.text, fontSize: 16 }]}
+                      >
+                        {name}
+                      </Text>
+                      <Text
+                        localize={false}
+                        numberOfLines={1}
+                        style={[ui.meta, { color: theme.muted }]}
+                      >
+                        {[models.length + " 个模型", version].filter(Boolean).join(" · ")}
+                      </Text>
+                    </View>
+                    <Badge
+                      text={status}
+                      color={
+                        status === "已接入"
+                          ? theme.green
+                          : status === "已停用"
+                            ? theme.muted
+                            : theme.amber
+                      }
+                    />
+                    <Glyph
+                      name={open ? "chevron.up" : "chevron.down"}
+                      color={theme.muted}
+                      size={12}
+                    />
+                  </Touch>
+                  {open ? (
+                    <View
+                      style={{
+                        padding: 10,
+                        borderRadius: 13,
+                        backgroundColor: theme.hero,
+                        gap: 7,
+                        marginBottom: 12,
+                      }}
+                    >
+                      {p.unavailableReason || (status !== "已接入" && p.message) ? (
+                        <Text style={[ui.meta, { color: theme.muted }]}>
+                          {p.unavailableReason || p.message}
+                        </Text>
+                      ) : null}
+                      {models.length ? (
+                        <Text localize={false} selectable style={[ui.meta, { color: theme.text }]}>
+                          {(allModels ? models : models.slice(0, 6))
+                            .map((m) => m.name || m.slug)
+                            .join("   ·   ")}
+                        </Text>
+                      ) : null}
+                      {models.length > 6 ? (
+                        <Action
+                          title={allModels ? "收起模型" : "查看全部 " + models.length + " 个模型"}
+                          compact
+                          onPress={() => setAllModels(!allModels)}
+                        />
+                      ) : null}
+                      {canSignIn ? (
+                        <ProviderAccount environment={environment} provider={p} divider={false} />
+                      ) : claude ? (
+                        <ClaudeAccount environment={environment} provider={p} />
+                      ) : (
+                        <Text localize={false} style={[ui.meta, { color: theme.muted }]}>
+                          {manage
+                            ? "此 Agent 的登录由电脑管理。"
+                            : "请在电脑「Agent 与账号」中管理此账号。"}
+                        </Text>
+                      )}
+                    </View>
+                  ) : null}
+                </View>
+              );
+            })}
+          </View>
+        ) : null,
+      )}
+      {!rows.length ? (
+        <Text localize={false} style={[ui.body, { color: theme.muted }]}>
+          电脑尚未报告已安装或配置的 Agent。
+        </Text>
+      ) : null}
+      {manage &&
+      isManagedDriverAllowed(managedPolicy, CLAUDE_DRIVER) &&
+      rows.some((p) => p.driver === CLAUDE_DRIVER) ? (
+        <AddClaudeAccount environment={environment} />
+      ) : null}
+    </View>
   );
 }
 

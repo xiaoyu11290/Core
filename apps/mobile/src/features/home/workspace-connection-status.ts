@@ -1,3 +1,5 @@
+import { formatMobileMessage } from "../../i18n/mobileDisplayStrings";
+import { localizeMobileString, MOBILE_LOCALE, type MobileLocale } from "../../i18n/mobileStrings";
 import type { WorkspaceState } from "../../state/workspaceModel";
 
 export interface WorkspaceConnectionStatusPresentation {
@@ -16,30 +18,37 @@ function shouldShowWorkspaceConnectionStatus(state: WorkspaceState): boolean {
   );
 }
 
-function workspaceConnectionStatusLabel(state: WorkspaceState): string {
-  if (state.networkStatus === "offline") return "You are offline";
+function workspaceConnectionStatusLabel(state: WorkspaceState, locale: MobileLocale): string {
+  if (state.networkStatus === "offline") return localizeMobileString("You are offline", locale);
+  const syncLabel = state.hasLoadedShellSnapshot ? "Syncing threads..." : "Loading threads...";
   if (state.hasReadyEnvironment && state.hasSyncingConnectedEnvironment) {
-    return state.hasLoadedShellSnapshot ? "Syncing threads..." : "Loading threads...";
+    return localizeMobileString(syncLabel, locale);
   }
   if (state.connectingEnvironments.length === 1) {
-    return `Reconnecting to ${state.connectingEnvironments[0]!.environmentLabel}`;
+    return formatMobileMessage(
+      "Reconnecting to {0}",
+      [state.connectingEnvironments[0]!.environmentLabel],
+      locale,
+    );
   }
   if (state.connectingEnvironments.length > 1) {
-    return `Reconnecting ${state.connectingEnvironments.length} environments`;
+    return formatMobileMessage(
+      "Reconnecting {0} environments",
+      [state.connectingEnvironments.length],
+      locale,
+    );
   }
-  if (state.connectionError !== null) return state.connectionError;
-  if (state.hasPendingShellSnapshot) {
-    return state.hasLoadedShellSnapshot ? "Syncing threads..." : "Loading threads...";
-  }
-  return "Not connected";
+  if (state.connectionError !== null) return localizeMobileString(state.connectionError, locale);
+  return localizeMobileString(state.hasPendingShellSnapshot ? syncLabel : "Not connected", locale);
 }
 
 export function workspaceConnectionStatusPresentation(
   state: WorkspaceState,
+  locale: MobileLocale = MOBILE_LOCALE,
 ): WorkspaceConnectionStatusPresentation | null {
   if (!shouldShowWorkspaceConnectionStatus(state)) return null;
   return {
-    label: workspaceConnectionStatusLabel(state),
+    label: workspaceConnectionStatusLabel(state, locale),
     showsProgress:
       state.networkStatus !== "offline" &&
       (state.hasReadyEnvironment || state.connectionError === null) &&

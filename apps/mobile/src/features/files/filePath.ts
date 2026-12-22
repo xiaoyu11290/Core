@@ -2,6 +2,8 @@ import type { FilesystemEntryMetadata } from "@t3tools/contracts";
 import { filePreviewDelimiter } from "@t3tools/shared/delimitedPreview";
 import { joinPath, resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import {
+  binaryPreviewKind,
+  officePreviewKind,
   isWorkspaceAudioPreviewPath,
   isWorkspaceVideoPreviewPath,
 } from "@t3tools/shared/filePreview";
@@ -111,6 +113,39 @@ export function isMarkdownPreviewFile(path: string): boolean {
   return /\.(?:md|mdx|markdown|mdown|mkd)$/i.test(path);
 }
 
+export function workspaceMediaSymbol(path: string) {
+  if (/\.(?:pptx?|ppsx?|potx|pptm|key|odp)$/i.test(path)) return "rectangle.on.rectangle.angled";
+  if (/\.(?:xlsx?|xlsm|xlsb|numbers|ods|csv|tsv)$/i.test(path)) return "tablecells";
+  if (/\.(?:docx?|docm|dotx|pages|odt|rtf|pdf|epub)$/i.test(path)) return "doc.text";
+  if (isAudioPreviewFile(path)) return "waveform";
+  if (isVideoPreviewFile(path)) return "play.rectangle";
+  return null;
+}
+
+export function isWorkspaceDocument(path: string) {
+  const office = officePreviewKind({ name: path });
+  return (
+    (office !== null && office !== "ipynb") ||
+    binaryPreviewKind({ name: path }) !== null ||
+    /\.(?:ppt|pps|ppsx|potx|pptm|doc|docm|dotx|xls|xlsm|xlsb|key|numbers|pages|rar|7z|psd|ai|sketch|usdz)$/i.test(
+      path,
+    )
+  );
+}
+
+export function autoPreviewWorkspaceDocument(
+  path: string,
+  size: number | undefined,
+  fromPanel: boolean,
+) {
+  return (
+    fromPanel &&
+    (size === undefined || size <= 32 * 1024 * 1024) &&
+    isWorkspaceDocument(path) &&
+    !/\.(?:zip|rar|7z|tar|gz|sqlite3?|db|jar)$/i.test(path)
+  );
+}
+
 export function needsWorkspaceFileContents(input: {
   readonly relativePath: string | null;
   readonly metadataKind: FilesystemEntryMetadata["kind"] | undefined;
@@ -120,6 +155,7 @@ export function needsWorkspaceFileContents(input: {
   return (
     input.metadataKind !== "directory" &&
     path !== null &&
+    !isWorkspaceDocument(path) &&
     !isVideoPreviewFile(path) &&
     !isAudioPreviewFile(path) &&
     (input.activeMode === "source" ||

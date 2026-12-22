@@ -49,13 +49,18 @@ export function threadRouteIsHydrating(input: {
  * fresh connecting attempt.
  */
 export function threadRouteOpensDraft(input: {
+  readonly keepConversation?: boolean;
   readonly connectionState: EnvironmentConnectionPhase;
   readonly detailStatus: EnvironmentThreadStatus;
 }): boolean {
   if (input.detailStatus === "deleted") {
     return true;
   }
-  return input.connectionState !== "reconnecting" && input.connectionState !== "connecting";
+  return (
+    !input.keepConversation &&
+    input.connectionState !== "reconnecting" &&
+    input.connectionState !== "connecting"
+  );
 }
 
 /**

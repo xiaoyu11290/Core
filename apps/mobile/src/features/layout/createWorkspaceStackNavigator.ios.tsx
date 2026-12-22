@@ -1,10 +1,12 @@
 import { localizeMobileString } from "../../i18n/mobileStrings";
+import { corePhone } from "../core/corePhone";
 import {
   createNavigatorFactory,
   NavigationContext,
   NavigationRouteContext,
   StackRouter,
   useNavigationBuilder,
+  useTheme,
   type NavigatorTypeBagBase,
   type ParamListBase,
   type StackActionHelpers,
@@ -523,6 +525,10 @@ function WorkspaceColumns(
 
 function WorkspaceStackView(props: ViewProps & { readonly nativeColumns: boolean }) {
   const { layout } = useAdaptiveWorkspaceLayout();
+  const { dark } = useTheme();
+  const bar: NativeStackNavigationOptions = corePhone
+    ? { statusBarStyle: dark ? "light" : "dark" }
+    : {};
   const deviceType = useDeviceType();
   const workspace = useWorkspaceTabs()!;
   // Native dismiss commits the route pop after the transition. Restore the dock
@@ -553,13 +559,13 @@ function WorkspaceStackView(props: ViewProps & { readonly nativeColumns: boolean
     navigation: props.descriptors[visibleRoute.key]!.navigation,
     // Identify the real visible route under the stable envelope key, or useIsFocused closes media viewers.
     route: visibleRoute,
-    options: { headerShown: false },
+    options: { headerShown: false, ...bar },
     render: () => (
       <WorkspaceNativeTabs
         tabsInSidebarColumn={props.nativeColumns && !workspacePage && deviceType === "pad"}
         hidden={
           projection.detail.length > 0 &&
-          !primaryVisible &&
+          (corePhone || !primaryVisible) &&
           !layout.usesSplitView &&
           (metrics?.verticalBarEdge ?? "none") === "none"
         }
@@ -627,7 +633,7 @@ function WorkspaceStackView(props: ViewProps & { readonly nativeColumns: boolean
                 ...descriptor,
                 navigation: props.descriptors[visibleRoute.key]!.navigation,
                 route: visibleRoute,
-                options: modalEnvelopeOptions(descriptor.options),
+                options: { ...bar, ...modalEnvelopeOptions(descriptor.options) },
                 // Before iOS 26 the JS columns wrap this whole navigator in the content pane.
                 render: () => (
                   <PaneContext value={null}>

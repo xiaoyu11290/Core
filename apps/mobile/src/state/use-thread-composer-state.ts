@@ -1,3 +1,4 @@
+import { taskDraftKey } from "./task-draft-key";
 import {
   requiresResumeMessage,
   resolveManualContinuation,
@@ -149,10 +150,14 @@ const EMPTY_THREAD_SEQUENCE_ATOM = Atom.make(0);
 export function appendReviewCommentToDraft(input: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
+  readonly projectTaskThreadId?: ThreadId | undefined;
   readonly text: string;
   readonly attachments?: ReadonlyArray<DraftComposerImageAttachment>;
 }): void {
-  const threadKey = scopedThreadKey(input.environmentId, input.threadId);
+  const threadKey = taskDraftKey(
+    scopedThreadKey(input.environmentId, input.threadId),
+    input.projectTaskThreadId,
+  );
   const upgraded = upgradeLegacyContextMessage(input.text);
   if (
     !insertComposerDraftContext(
@@ -176,22 +181,31 @@ export function appendReviewCommentToDraft(input: {
 }
 
 /** Resolve per call so callbacks created before editing still target the current draft. */
-function activeComposerDraftKey(thread: {
-  readonly environmentId: EnvironmentId;
-  readonly id: ThreadId;
-}): string {
+function activeComposerDraftKey(
+  thread: {
+    readonly environmentId: EnvironmentId;
+    readonly id: ThreadId;
+  },
+  projectTaskThreadId?: ThreadId,
+): string {
   const threadKey = scopedThreadKey(thread.environmentId, thread.id);
   const edit = getQueuedRunEdit(threadKey);
-  return edit === null ? threadKey : queuedEditDraftKey(threadKey, edit.runId);
+  return edit === null
+    ? taskDraftKey(threadKey, projectTaskThreadId)
+    : queuedEditDraftKey(threadKey, edit.runId);
 }
 
 export function useThreadDraftForThread(input: {
   readonly environmentId?: EnvironmentId;
   readonly threadId?: ThreadId;
+  readonly projectTaskThreadId?: ThreadId | undefined;
 }) {
   const threadKey =
     input.environmentId && input.threadId
-      ? scopedThreadKey(input.environmentId, input.threadId)
+      ? taskDraftKey(
+          scopedThreadKey(input.environmentId, input.threadId),
+          input.projectTaskThreadId,
+        )
       : null;
   const draft = useComposerDraft(threadKey);
 
@@ -203,6 +217,7 @@ export function useThreadDraftForThread(input: {
 }
 
 export function useThreadComposerState(input: {
+  readonly projectTaskThreadId?: ThreadId | undefined;
   /** Forks the thread into a side chat that gets `prompt`; resolves false when it did not start. */
   readonly startSideChat: (
     source: ScopedThreadRef,
@@ -320,7 +335,7 @@ export function useThreadComposerState(input: {
     selectedThreadKey === null
       ? null
       : queuedRunEdit === null
-        ? selectedThreadKey
+        ? taskDraftKey(selectedThreadKey, input.projectTaskThreadId)
         : queuedEditDraftKey(selectedThreadKey, queuedRunEdit.runId);
   const selectedDraft = useComposerDraftSettings(selectedThreadKey);
   const selectedThreadQueueCount = selectedThreadQueuedMessages.length;
@@ -611,15 +626,26 @@ export function useThreadComposerState(input: {
       return null;
     }
 
-    const editKey = scopedThreadKey(selectedThreadShell.environmentId, selectedThreadShell.id);
-    if (getQueuedRunEdit(editKey) !== null) {
+    const threadKey = scopedThreadKey(selectedThreadShell.environmentId, selectedThreadShell.id);
+    if (getQueuedRunEdit(threadKey) !== null) {
       await saveQueuedRunEdit();
       return null;
     }
 
-    const threadKey = scopedThreadKey(selectedThreadShell.environmentId, selectedThreadShell.id);
-    const draft = getComposerDraftSnapshot(threadKey);
-    if (appAtomRegistry.get(composerContextImportsAtom)[threadKey]) return null;
+    const draftKey = taskDraftKey(threadKey, input.projectTaskThreadId);
+    const readDraft = () => {
+      const content = getComposerDraftSnapshot(draftKey);
+      if (draftKey === threadKey) return content;
+      const settings = getComposerDraftSnapshot(threadKey);
+      return {
+        ...content,
+        modelSelection: settings.modelSelection,
+        runtimeMode: settings.runtimeMode,
+        interactionMode: settings.interactionMode,
+      };
+    };
+    const draft = readDraft();
+    if (appAtomRegistry.get(composerContextImportsAtom)[draftKey]) return null;
     const thread = selectedThreadShell;
     const text = draft.text.trim();
     const attachments = draft.attachments;
@@ -678,14 +704,14 @@ export function useThreadComposerState(input: {
             startingSideChatRef.current = false;
           });
         // Clear only what was sent; the draft may have changed while the side chat started.
-        const current = getComposerDraftSnapshot(threadKey);
+        const current = readDraft();
         if (
           started &&
           current.text === draft.text &&
           current.attachments.length === 0 &&
           (current.context?.records.length ?? 0) === 0
         ) {
-          clearComposerDraftContent(threadKey);
+          clearComposerDraftContent(draftKey);
         }
       }
       return null;
@@ -700,7 +726,7 @@ export function useThreadComposerState(input: {
       isClearComposerCommand(text)
     ) {
       setFreshSessionPending(threadKey, true);
-      clearComposerDraftContent(threadKey);
+      clearComposerDraftContent(draftKey);
       return null;
     }
     // Recovery preserves over-cap attachments; require trimming or outbox delivery would reject indefinitely.
@@ -745,7 +771,7 @@ export function useThreadComposerState(input: {
           command: text,
           createdAt: metadata.createdAt,
         },
-        clearDraft: () => clearComposerDraftContent(threadKey),
+        clearDraft: () => clearComposerDraftContent(draftKey),
         onUpdate: (submission) => {
           setFeedbackSubmissionsByThreadKey((current) => {
             const existing = current[threadKey] ?? [];
@@ -775,8 +801,8 @@ export function useThreadComposerState(input: {
       if (!response) return null;
       // A context paste still landing, or any draft or settings change while approvals were
       // declined, means this snapshot is no longer what the user sent.
-      if (appAtomRegistry.get(composerContextImportsAtom)[threadKey]) return null;
-      const current = getComposerDraftSnapshot(threadKey);
+      if (appAtomRegistry.get(composerContextImportsAtom)[draftKey]) return null;
+      const current = readDraft();
       if (
         current.text !== draft.text ||
         JSON.stringify(current.context) !== JSON.stringify(draft.context) ||
@@ -788,7 +814,7 @@ export function useThreadComposerState(input: {
       )
         return null;
       if (response === "responded") {
-        clearComposerDraftContent(threadKey);
+        clearComposerDraftContent(draftKey);
         return null;
       }
     }
@@ -835,6 +861,11 @@ export function useThreadComposerState(input: {
       text,
       attachments,
       context: draft.context,
+      ...(input.projectTaskThreadId &&
+      !beforeDispatch &&
+      !draft.context?.records.some((record) => record.kind === "response" && "citation" in record)
+        ? { projectTaskThreadId: input.projectTaskThreadId }
+        : {}),
       modelSelection,
       runtimeMode: draft.runtimeMode ?? thread.runtimeMode,
       ...(compactBeforeSend
@@ -845,7 +876,7 @@ export function useThreadComposerState(input: {
       ...(freshContext ? { freshContext: true } : {}),
       createdAt: metadata.createdAt,
     });
-    clearComposerDraftContent(threadKey, { deferAttachmentCleanup: true });
+    clearComposerDraftContent(draftKey, { deferAttachmentCleanup: true });
     if (freshContext) setFreshSessionPending(threadKey, false);
     enqueuePromise.then(
       () => {
@@ -854,12 +885,12 @@ export function useThreadComposerState(input: {
       },
       (error: unknown) => {
         // Restore with uncapped append; capped merge could drop attachments added during the failed write.
-        void mergeComposerDraftContent(threadKey, {
+        void mergeComposerDraftContent(draftKey, {
           text,
           context: draft.context,
           attachments: [],
         });
-        appendComposerDraftAttachments(threadKey, attachments, { restore: true });
+        appendComposerDraftAttachments(draftKey, attachments, { restore: true });
         if (freshContext) setFreshSessionPending(threadKey, true);
         setThreadComposerError(
           threadKey,
@@ -906,13 +937,15 @@ export function useThreadComposerState(input: {
       return;
     }
 
-    const threadKey = activeComposerDraftKey(selectedThreadShell);
+    const threadKey = activeComposerDraftKey(selectedThreadShell, input.projectTaskThreadId);
     setComposerDraftText(threadKey, value);
   };
 
   const { onPickDraftMedia, onPickDraftFiles, onNativePasteImages, onNativePasteText } =
     useComposerAttachmentActions({
-      draftKey: selectedThreadShell ? activeComposerDraftKey(selectedThreadShell) : null,
+      draftKey: selectedThreadShell
+        ? activeComposerDraftKey(selectedThreadShell, input.projectTaskThreadId)
+        : null,
       serverConfig: selectedEnvironmentRuntime?.serverConfig,
     });
 
@@ -921,7 +954,7 @@ export function useThreadComposerState(input: {
       return;
     }
 
-    const threadKey = activeComposerDraftKey(selectedThreadShell);
+    const threadKey = activeComposerDraftKey(selectedThreadShell, input.projectTaskThreadId);
     removeComposerDraftAttachment(threadKey, imageId);
   };
 

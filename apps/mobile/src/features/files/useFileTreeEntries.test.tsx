@@ -222,7 +222,7 @@ function setup(withBrowser = false) {
         key={JSON.stringify([input.environmentId, input.cwd])}
         {...result}
         selectedPath={controlledSelection ?? result.selectedPath}
-        searchQuery=""
+        searchQuery={input.searchQuery}
         onLoadDirectory={result.loadDirectory}
         onRefresh={result.refresh}
         onSelectFile={result.selectPath}
@@ -459,6 +459,28 @@ describe("file tree workspace state", () => {
     screen.press("src");
     expect(screen.rows).toEqual(["src", "src/file.ts"]);
     expect(screen.requests).toHaveLength(2);
+  });
+
+  it("filters broad results for a Chinese filename and folds the matching folder without changing the workspace", () => {
+    using screen = setup(true);
+    screen.searchQuery.data = {
+      entries: [
+        { kind: "file", path: "Docs/对话导航.md" },
+        { kind: "file", path: "Sources/CoreChat.swift" },
+        { kind: "file", path: "Tests/导航测试.csv" },
+        { kind: "file", path: "README.md" },
+      ],
+      truncated: false,
+    };
+    screen.render({ searchQuery: "导航" });
+    expect(screen.rows).toEqual(["Docs", "Docs/对话导航.md", "Tests", "Tests/导航测试.csv"]);
+    screen.press("Docs");
+    expect(screen.rows).toEqual(["Docs", "Tests", "Tests/导航测试.csv"]);
+    expect(screen.current.expandedPaths.size).toBe(0);
+    screen.press("Docs");
+    expect(screen.rows).toContain("Docs/对话导航.md");
+    screen.render({ searchQuery: "不存在" });
+    expect(screen.current.searchResultPaths?.size).toBe(0);
   });
 
   it("reveals a controlled leaf-only search result after search clears", () => {

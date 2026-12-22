@@ -12,6 +12,13 @@ type RouteLike = {
   readonly params?: object | undefined;
 };
 type ThreadSelection = NonNullable<WorkspaceSelections["threads"]>;
+export function workspaceThreadURL(thread: ThreadSelection, createURL: (path: string) => string) {
+  // Expo encodes the path itself. Append the two escaped segments after creating the base.
+  const url = new URL(createURL("threads"));
+  url.pathname += `/${encodeURIComponent(thread.environmentId)}/${encodeURIComponent(thread.threadId)}`;
+  return url.toString();
+}
+
 type PullRequestSelection = NonNullable<WorkspaceSelections["pullRequests"]>;
 
 /** Opened when Settings has columns and none of its pages has been opened yet. */

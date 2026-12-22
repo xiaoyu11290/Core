@@ -2,6 +2,14 @@ import { formatMobileMessage } from "../../i18n/mobileDisplayStrings";
 import { localizeMobileString } from "../../i18n/mobileStrings";
 import * as Dialog from "../../components/ui/Dialog";
 import { useRememberThreadProject } from "./useRememberThreadProject";
+import { useCurrentTaskLink } from "../core/coreQueries";
+import { corePhone } from "../core/corePhone";
+import {
+  conversationRoot,
+  coreMainTitle,
+  taskForConversation,
+  type TaskConversationLink,
+} from "../core/coreWorkspaceModel";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
 import { makeTurnCommandMetadata } from "../../lib/commandMetadata";
 import { buildProjectThreadStartTurnInput } from "../../lib/projectThreadStartTurn";
@@ -92,6 +100,7 @@ import { useSelectedThreadGitActions } from "../../state/use-selected-thread-git
 import { useSelectedThreadGitState } from "../../state/use-selected-thread-git-state";
 import { useSelectedThreadRequests } from "../../state/use-selected-thread-requests";
 import { useSelectedThreadWorktree } from "../../state/use-selected-thread-worktree";
+import { getComposerDraftSnapshot } from "../../state/use-composer-drafts";
 import { useThreadComposerState } from "../../state/use-thread-composer-state";
 import { resolveMergeBackTargetThreadId } from "@t3tools/client-runtime/state/thread-relationships";
 import { resolveLatestMergeBackRun } from "@t3tools/client-runtime/state/thread-workflows";
@@ -148,7 +157,12 @@ function ThreadRouteFallbackLayout(props: { readonly children: ReactNode }) {
     <ThreadScreenFallback
       header={
         inspectorHeaderShown ? undefined : (
-          <AppBar title="Thread" onBackToList={goBack} hideBottomBorder />
+          <AppBar
+            title={corePhone ? "会话" : "Thread"}
+            showListButton={corePhone}
+            onBackToList={goBack}
+            hideBottomBorder
+          />
         )
       }
     >
@@ -166,6 +180,7 @@ function OpeningThreadLoadingScreen() {
 }
 
 type ThreadRouteScreenRouteProps = StaticScreenProps<{
+  readonly coreTask?: TaskConversationLink;
   readonly environmentId?: string;
   readonly threadId?: string;
   readonly draft?: NewTaskDraftRouteParams;
@@ -329,6 +344,7 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
     routeName === "Thread" &&
     !props.inspectorPresentation &&
     threadRouteOpensDraft({
+      keepConversation: corePhone,
       connectionState: routeConnectionState,
       detailStatus: selectedThreadDetailState.status,
     })
@@ -366,8 +382,9 @@ function ThreadRouteContent(
     selectedThreadDetailRef,
     selectedThreadProject,
     selectedEnvironmentConnection,
+    selectedEnvironmentRuntime,
   } = useThreadSelection();
-  useRememberThreadProject(selectedThreadProject);
+  useRememberThreadProject(selectedThreadProject, corePhone ? selectedThread : undefined);
   const canOperateThread = useEnvironmentScope(
     selectedThread?.environmentId ?? null,
     AuthOrchestrationOperateScope,
@@ -384,7 +401,19 @@ function ThreadRouteContent(
   const selectedThreadDetail = Option.getOrNull(selectedThreadDetailState.data);
   const { selectedThreadCwd } = useSelectedThreadWorktree();
   const startSideChat = useStartSideChat();
-  const composer = useThreadComposerState({ startSideChat });
+  const taskLink = useCurrentTaskLink(
+    corePhone && selectedThread
+      ? taskForConversation(
+          props.route.params?.coreTask,
+          selectedThread,
+          conversationRoot(selectedThread, selectedEnvironmentRuntime?.serverConfig ?? null),
+        )
+      : undefined,
+  );
+  const composer = useThreadComposerState({
+    startSideChat,
+    projectTaskThreadId: taskLink?.taskKey,
+  });
   const gitState = useSelectedThreadGitState();
   const gitActions = useSelectedThreadGitActions();
   const requests = useSelectedThreadRequests();
@@ -967,7 +996,7 @@ function ThreadRouteContent(
   const threadSyncLabel = useDelayedStatus(
     selectedThread === null ? "" : scopedThreadKey(selectedThread.environmentId, selectedThread.id),
     // A thread this client is creating has nothing older to sync.
-    creationState === null
+    creationState === null && (!corePhone || routeConnectionState === "connected")
       ? threadSyncStatusLabel(selectedThreadDetailState.status, contentPresentation.kind)
       : null,
   );
@@ -988,6 +1017,8 @@ function ThreadRouteContent(
   }
 
   const serverConfig = routeEnvironmentRuntime?.serverConfig ?? null;
+  const coreMain =
+    corePhone && selectedThread.id === conversationRoot(selectedThread, serverConfig);
   const renderThreadRouteBody = () => (
     <>
       <GitActionProgressOverlay
@@ -1001,8 +1032,57 @@ function ThreadRouteContent(
           header={
             props.inspectorPresentation ? null : (
               <ThreadHeader
-                title={selectedThread.title}
-                subtitle={threadSyncLabel ?? headerSubtitle}
+                corePanel={
+                  corePhone && selectedThreadProject
+                    ? {
+                        thread: selectedThread,
+                        project: selectedThreadProject,
+                        cwd: selectedThreadCwd,
+                        openFile: handleSelectInspectorFile,
+                        link: taskLink,
+                        canOperate: canOperateThread,
+                        append:
+                          canOperateThread && composer.composerDraftKey && !composer.queuedRunEdit
+                            ? (prompt) => {
+                                const draft = getComposerDraftSnapshot(
+                                  composer.composerDraftKey!,
+                                ).text;
+                                composer.onChangeDraftMessage(
+                                  draft ? draft + "\n" + prompt : prompt,
+                                );
+                              }
+                            : undefined,
+                      }
+                    : undefined
+                }
+                title={
+                  taskLink && coreMain
+                    ? taskLink.title
+                    : coreMain && selectedThreadProject
+                      ? coreMainTitle(
+                          selectedThread.title,
+                          selectedThreadProject.title,
+                          layout.variant === "compact",
+                        )
+                      : selectedThread.title
+                }
+                subtitle={
+                  (threadSyncLabel ? localizeMobileString(threadSyncLabel) : null) ??
+                  (taskLink
+                    ? taskLink.closed
+                      ? "#" + taskLink.number + " 已结束 · 普通对话"
+                      : coreMain
+                        ? "主对话 · #" +
+                          taskLink.number +
+                          " · " +
+                          (selectedThreadProject?.title ?? "")
+                        : "#" + taskLink.number + " · " + taskLink.title
+                    : coreMain
+                      ? "主对话"
+                      : corePhone && selectedThreadProject
+                        ? selectedThreadProject.title
+                        : headerSubtitle)
+                }
                 gitControls={threadGitControlProps}
                 hasThreadCwd={selectedThreadCwd !== null}
                 inspectorMode={inspectorMode}

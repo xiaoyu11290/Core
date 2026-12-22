@@ -1,8 +1,8 @@
 import { formatMobileMessage } from "../../i18n/mobileDisplayStrings";
 import { localizeMobileString, MOBILE_LOCALE, type MobileLocale } from "../../i18n/mobileStrings";
-import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts";
 import type { RelayEnvironmentStatusResponse } from "@t3tools/contracts/relay";
 import {
+  formatOrchestrationCompatibilityError,
   orchestrationProtocolCompatibilityError,
   type EnvironmentConnectionPhase,
 } from "@t3tools/client-runtime/connection";
@@ -27,18 +27,15 @@ export function availableCloudEnvironmentPresentation(
   const descriptor = input.status?.descriptor;
   const compatibilityError =
     descriptor === undefined ? null : orchestrationProtocolCompatibilityError(descriptor);
-  if (compatibilityError !== null && descriptor !== undefined) {
+  if (compatibilityError !== null) {
     return {
       connectionError: compatibilityError.message,
       connectionErrorTraceId: null,
       connectionState: "unsupported",
-      statusText: formatMobileMessage(
-        (descriptor.orchestrationProtocolVersion ?? 1) > ORCHESTRATION_PROTOCOL_VERSION
-          ? "This client is not supported by this server. Update your app or use a compatible release to connect to {0}."
-          : "This client requires a newer server. Update T3 Code on {0} to connect.",
-        [descriptor.label],
-        locale,
-      ),
+      statusText:
+        formatOrchestrationCompatibilityError(compatibilityError, (template, values) =>
+          formatMobileMessage(template, values, locale),
+        ) ?? compatibilityError.message,
     };
   }
   if (input.status?.status === "online") {

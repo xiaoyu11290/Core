@@ -16,6 +16,13 @@ const harness = vi.hoisted(() => ({
   menuTitles: [] as (string | undefined)[],
 }));
 
+vi.mock("expo-constants", () => ({
+  default: { expoConfig: { extra: { androidPersonalBuild: true } } },
+}));
+vi.mock("react-native-webview", () => ({
+  WebView: ({ source }: { source: { uri: string } }) => createElement("output", null, source.uri),
+}));
+
 vi.mock("react-native", () => ({
   Platform: { OS: "android" },
   View: ({ children }: { children?: ReactNode }) => createElement("div", null, children),
@@ -404,3 +411,33 @@ it.each(["en", "zh-CN"] as const)(
     }
   },
 );
+
+it("keeps a PowerPoint in Core without exposing the authenticated URL to a WebView or another app", async () => {
+  resetHarness();
+  using _globals = { [Symbol.dispose]: () => vi.unstubAllGlobals() };
+  const { openAttachmentInViewer } = await import("../../lib/attachmentDownload");
+  vi.mocked(openAttachmentInViewer).mockClear();
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  try {
+    await act(async () =>
+      root.render(
+        <FilePreviewModal
+          source={{
+            kind: "document",
+            name: "报告.pptx",
+            uri: "https://desktop.invalid/asset?signed=yes",
+          }}
+          onRequestClose={vi.fn()}
+        />,
+      ),
+    );
+    expect(container.querySelector("output")?.textContent).toEqual(
+      "file:///android_asset/core-office/index.html",
+    );
+    expect(container.textContent).not.toContain("signed=yes");
+    expect(openAttachmentInViewer).not.toHaveBeenCalled();
+  } finally {
+    act(() => root.unmount());
+  }
+});

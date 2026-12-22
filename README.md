@@ -5,9 +5,11 @@
 
 Tell the main chat what you want to achieve. Core uses your model notes to suggest who should do each task, then brings the results back for review. You can change the assignments before work starts or follow up with the agent responsible for a particular file.
 
-**Core 0.4.0 (source)** · **Published downloads (v4.0.0)** · [Download for Apple Silicon Mac](https://github.com/xiaoyu11290/Core/releases/download/v4.0.0/Core-4.0.0-arm64.dmg) · [Download for Windows x64](https://github.com/xiaoyu11290/Core/releases/download/v4.0.0/Core-4.0.0-x64.exe) · [Changelog](CHANGELOG.md) · [简体中文](README.zh-CN.md)
+**Core 0.4.2** · [Download for Apple Silicon Mac](https://github.com/xiaoyu11290/Core/releases/download/v0.4.2/Core-0.4.2-arm64.dmg) · [Download for Windows x64](https://github.com/xiaoyu11290/Core/releases/download/v0.4.2/Core-0.4.2-x64.exe) · [Changelog](CHANGELOG.md) · [简体中文](README.zh-CN.md)
 
 > **Core is in beta.** We’d love feedback on installation, agent connections, and project imports. [Report a bug](https://github.com/xiaoyu11290/Core/issues/new?template=bug_report.yml) · [Share an idea](https://github.com/xiaoyu11290/Core/issues/new?template=feature_request.yml)
+
+If you have **4.0.0**, download **0.4.2** above and install it over the existing app. The previous release used an incorrect, higher version number.
 
 [![Watch three AI agents work together in a 60-second Core 4.0 demo](docs/media/core-4/cover-v4-h.webp)](https://34.96.185.80/?cc=en#watch)
 

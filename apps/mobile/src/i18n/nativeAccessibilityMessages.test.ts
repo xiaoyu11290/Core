@@ -40,6 +40,9 @@ describe("native accessibility display messages", () => {
     const headline = `${host}'s tunnel is offline`;
     expect(mobileConnectionHeadline(headline, host, "zh-CN")).toBe(`${host} 的隧道已离线`);
     expect(mobileConnectionHeadline(headline, host, "en")).toBe(headline);
+    expect(mobileConnectionHeadline(`Core on ${host} did not answer`, host, "zh-CN")).toBe(
+      `${host} 上的 Core 没有响应`,
+    );
     expect(mobileConnectionHeadline("provider: E_UNKNOWN", host, "zh-CN")).toBe(
       "provider: E_UNKNOWN",
     );

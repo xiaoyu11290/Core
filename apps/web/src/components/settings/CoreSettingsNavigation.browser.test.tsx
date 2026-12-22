@@ -3,6 +3,13 @@ import { DEFAULT_CLIENT_SETTINGS, DEFAULT_SERVER_SETTINGS } from "@t3tools/contr
 import {
   WS_METHODS,
   MessageId,
+  ProviderInstanceId,
+  SharedPluginId,
+  isOAuthPlugin,
+  type SharedPluginAuthorizeInput,
+  type SharedPluginConfigureInput,
+  type SharedPluginEntry,
+  type SharedPluginSearchInput,
   type CoreMemoryLookup,
   type CoreMemorySearch,
   type ProjectCoordinator,
@@ -18,16 +25,19 @@ import * as Effect from "effect/Effect";
 import { useThreadFindStore } from "../chat/threadFindStore";
 import type * as Context from "effect/Context";
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
+import "~/components/ChatView";
 import { AppRoot } from "~/AppRoot";
 import { __setClientSettingsForTests, getClientSettings } from "~/hooks/useSettings";
 import { setAppearanceMode, setTheme } from "~/hooks/useTheme";
 import { startI18n, whenLocaleReady } from "~/i18n/runtime";
 import { getRouter } from "~/router";
 import {
+  CLAUDE_PROVIDER,
   CODEX_PROVIDER,
+  dispatchedCommands,
   ENVIRONMENT_ID,
   PROJECT_ID,
   answerRpc,
@@ -331,4 +341,337 @@ it("resolves a conflict across filters, restores the paused choice, and locates 
     expect(router.state.location.pathname).toBe("/" + ENVIRONMENT_ID + "/" + main.id);
     expect(useThreadFindStore.getState().start?.entryId).toBe(sourceMessageId);
   });
+});
+
+it("shares a plugin with a Claude draft without a native plugin picker or an automatic send", async () => {
+  const thread = threadWithHistory("plugin-use", 1, {
+    instanceId: ProviderInstanceId.make("claudeAgent"),
+    model: "claude-opus-4-6",
+  });
+  using _environment = installFakeEnvironment([thread], {
+    providers: [CLAUDE_PROVIDER],
+    acceptCommands: true,
+  });
+  let plugins: readonly SharedPluginEntry[] = SharedPluginId.literals.map((id) => ({
+    id,
+    revision: null,
+    hasToken: false,
+    source: { kind: isOAuthPlugin(id) && id !== "github" ? "oauth" : "mcp" },
+    access: "off",
+  }));
+  using _list = answerRpc(WS_METHODS.sharedPluginsList, () => Effect.succeed({ plugins }));
+  let finishLogin: ((allowed: boolean) => void) | undefined;
+  const actions: SharedPluginAuthorizeInput[] = [];
+  using _auth = answerRpc(
+    WS_METHODS.sharedPluginsAuthorize,
+    (input: SharedPluginAuthorizeInput) => {
+      actions.push(input);
+      if (input.action === "begin") {
+        return Effect.succeed({
+          status: "pending",
+          requestId: "auth01",
+          url: "https://mcp.notion.com/authorize?client_id=core-test",
+        });
+      }
+      if (input.action === "cancel") {
+        finishLogin?.(false);
+        return Effect.succeed({ status: "cancelled" });
+      }
+      return Effect.promise(async () => {
+        const granted = await new Promise<boolean>((resolve) => {
+          finishLogin = resolve;
+        });
+        if (!granted) return { status: "cancelled" };
+        plugins = plugins.map((p) =>
+          p.id === "notion"
+            ? {
+                ...p,
+                access: "full",
+                hasToken: true,
+                workspaceName: "项目空间",
+                revision: "oauth-v1",
+              }
+            : p,
+        );
+        return { status: "connected" };
+      });
+    },
+  );
+  using _configure = answerRpc(
+    WS_METHODS.sharedPluginsConfigure,
+    (input: SharedPluginConfigureInput) =>
+      Effect.sync(() => {
+        plugins = plugins.map((p) => {
+          if (p.id !== input.id) return p;
+          if (input.action === "forget")
+            return { ...p, access: "off", hasToken: false, revision: null };
+          return {
+            ...p,
+            source: input.source,
+            access: input.access,
+            hasToken: p.hasToken || input.token !== undefined,
+            revision: "v1",
+          };
+        });
+        return { plugins };
+      }),
+  );
+  const inspections: unknown[] = [];
+  using _inspect = answerRpc(WS_METHODS.sharedPluginsInspect, (input: unknown) =>
+    Effect.sync(() => {
+      inspections.push(input);
+      return {
+        total: 3,
+        tools: [
+          { name: "notion-search", description: "Search" },
+          { name: "notion-fetch", description: "Read" },
+          { name: "notion-update-page", description: "Update" },
+        ],
+      };
+    }),
+  );
+  const searches: SharedPluginSearchInput[] = [];
+  using _search = answerRpc(WS_METHODS.sharedPluginsSearch, (input: SharedPluginSearchInput) =>
+    Effect.sync(() => {
+      searches.push(input);
+      if (input.id === "notion") return [{ title: "演示页面", url: "https://www.notion.so/demo" }];
+      return [
+        {
+          title: "microsoft/TypeScript",
+          detail:
+            "TypeScript is a superset of JavaScript that compiles to clean JavaScript output.",
+          url: "https://github.com/microsoft/TypeScript",
+        },
+        {
+          title: "microsoft/TypeScript-Website",
+          detail: "The website and documentation for TypeScript.",
+          url: "https://github.com/microsoft/TypeScript-Website",
+        },
+      ];
+    }),
+  );
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    language: "zh",
+    appLocale: "zh-CN",
+    panelAnimationDurationMs: 0,
+    onboardingCompletedAt: "2026-01-01T00:00:00Z",
+  });
+  startI18n();
+  await whenLocaleReady();
+  setTheme("light");
+  await page.viewport(1350, 1000);
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/settings/plugins?machine=${ENVIRONMENT_ID}`] }),
+  );
+  await router.load();
+  // AppRoot owns the settings and thread router.
+  await using screen = await render(<AppRoot router={router} />, { router: false });
+  const github = screen.getByRole("switch", { name: "启用 GitHub" });
+  const notion = screen.getByRole("switch", { name: "启用 Notion" });
+  await expect.element(notion).toBeVisible();
+  await expect.element(github).not.toBeInTheDocument();
+  await expect
+    .element(screen.getByRole("switch", { name: "启用 高德地图" }))
+    .not.toBeInTheDocument();
+  await expect.element(screen.getByRole("switch", { name: "启用 Gmail" })).not.toBeInTheDocument();
+  using open = vi.spyOn(window, "open").mockReturnValue(null);
+  await screen.getByRole("button", { name: "Notion", exact: true }).click();
+  const connect = page.getByRole("button", { name: "连接 Notion", exact: true });
+  await expect.element(connect).toBeEnabled();
+  await expect.element(page.getByRole("radio", { name: "全部权限" })).toBeChecked();
+  if (import.meta.env.VITE_CAPTURE_CAUSAL === "1")
+    await page.screenshot({ path: "node_modules/.cache/shared-plugins/notion-auth.png" });
+  await connect.click();
+  await expect
+    .element(page.getByRole("link", { name: "重新打开授权页" }))
+    .toHaveAttribute("href", "https://mcp.notion.com/authorize?client_id=core-test");
+  await vi.waitFor(() => expect(actions[1]).toMatchObject({ action: "wait" }));
+  expect(open).toHaveBeenCalled();
+  await page.getByRole("button", { name: "取消授权" }).click();
+  await vi.waitFor(() =>
+    expect(actions[2]).toMatchObject({ action: "cancel", requestId: "auth01" }),
+  );
+  await expect.element(notion).not.toBeChecked();
+  await notion.click();
+  await page.getByRole("button", { name: "连接 Notion", exact: true }).click();
+  await vi.waitFor(() => expect(actions[4]).toMatchObject({ action: "wait" }));
+  expect(actions[3]).toMatchObject({
+    action: "begin",
+    id: "notion",
+    revision: null,
+    access: "full",
+  });
+  expect(finishLogin).toBeDefined();
+  finishLogin!(true);
+  await expect.element(page.getByText("项目空间", { exact: true })).toBeVisible();
+  await expect.element(page.getByText("试用插件")).toBeVisible();
+  await page.getByRole("button", { name: "查看可用操作" }).click();
+  await expect.element(page.getByText("修改页面", { exact: true })).toBeVisible();
+  expect(inspections).toEqual([{ id: "notion", revision: "oauth-v1" }]);
+  expect(searches).toEqual([]);
+  if (import.meta.env.VITE_CAPTURE_CAUSAL === "1") {
+    await page.screenshot({ path: "node_modules/.cache/shared-plugins/access.png" });
+    await page.viewport(390, 760);
+    await page.screenshot({ path: "node_modules/.cache/shared-plugins/access-narrow.png" });
+    await page.viewport(1350, 1000);
+  }
+  await page.getByRole("textbox", { name: "搜索 Notion" }).fill("演示");
+  await page.getByRole("button", { name: "查询", exact: true }).click();
+  await expect.element(page.getByText("演示页面", { exact: true })).toBeVisible();
+  expect(searches.shift()).toEqual({ id: "notion", revision: "oauth-v1", query: "演示" });
+  await page.getByRole("button", { name: "完成", exact: true }).click();
+  await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+  await expect.element(notion).toBeChecked();
+  if (import.meta.env.VITE_CAPTURE_CAUSAL === "1") {
+    await page.screenshot({ path: "node_modules/.cache/shared-plugins/catalog.png" });
+    setAppearanceMode("dark");
+    await vi.waitFor(() => expect(document.documentElement.classList.contains("dark")).toBe(true));
+    await page.screenshot({ path: "node_modules/.cache/shared-plugins/dark.png" });
+    setAppearanceMode("light");
+    await vi.waitFor(() => expect(document.documentElement.classList.contains("dark")).toBe(false));
+    await page.viewport(440, 850);
+    await page.screenshot({ path: "node_modules/.cache/shared-plugins/narrow.png" });
+    await page.viewport(1350, 1000);
+  }
+  await screen.getByRole("button", { name: "添加", exact: true }).click();
+  await expect.element(page.getByRole("menuitem", { name: "Gmail" })).not.toBeInTheDocument();
+  await page.getByRole("menuitem", { name: "飞书云文档" }).click();
+  await expect
+    .element(page.getByRole("button", { name: "连接 飞书云文档", exact: true }))
+    .toBeEnabled();
+  await expect.element(page.getByLabelText("访问令牌")).not.toBeInTheDocument();
+  await expect.element(page.getByRole("button", { name: "改用平台令牌" })).not.toBeInTheDocument();
+  await page.getByRole("button", { name: "取消", exact: true }).click();
+  await screen.getByRole("button", { name: "Notion", exact: true }).click();
+  await page.getByRole("button", { name: "移除连接" }).click();
+  await page.getByRole("button", { name: "确认移除" }).click();
+  await expect.element(notion).not.toBeChecked();
+
+  const filter = screen.getByRole("searchbox", { name: "搜索插件" });
+  await filter.fill("gmail");
+  await screen.getByRole("button", { name: /高级选项/ }).click();
+  const dialog = page.getByRole("dialog");
+  await expect.element(dialog.getByRole("button", { name: /GitHub/ })).not.toBeInTheDocument();
+  await dialog.getByRole("button", { name: /Gmail/ }).click();
+  const connectGoogle = page.getByRole("button", { name: "连接 Gmail", exact: true });
+  await expect.element(connectGoogle).toBeDisabled();
+  await page.getByRole("textbox", { name: "Client ID" }).fill("test.apps.googleusercontent.com");
+  await page.getByLabelText("Client Secret").fill("test-client-only");
+  await expect.element(connectGoogle).toBeEnabled();
+  await page.getByRole("button", { name: "取消", exact: true }).click();
+  await filter.fill("");
+  await expect.element(screen.getByRole("switch", { name: "启用 Gmail" })).not.toBeInTheDocument();
+
+  await screen.getByRole("button", { name: "添加", exact: true }).click();
+  await page.getByRole("menuitem", { name: /高级选项/ }).click();
+  await expect.element(dialog.getByRole("button", { name: /GitHub/ })).toBeVisible();
+  await expect.element(dialog.getByRole("button", { name: /Notion/ })).not.toBeInTheDocument();
+  if (import.meta.env.VITE_CAPTURE_CAUSAL === "1") {
+    await page.screenshot({ path: "node_modules/.cache/shared-plugins/advanced.png" });
+    await page.viewport(440, 850);
+    await page.screenshot({ path: "node_modules/.cache/shared-plugins/advanced-narrow.png" });
+    await page.viewport(1350, 1000);
+  }
+  await dialog.getByRole("button", { name: /GitHub/ }).click();
+  await page.getByRole("radio", { name: "仅手动" }).click();
+  await page.getByLabelText("访问令牌").fill("Bearer test");
+  const enable = page.getByRole("button", { name: "启用", exact: true });
+  await expect.element(enable).toBeDisabled();
+  await page.getByLabelText("访问令牌").fill("plugin-test-only");
+  await enable.click();
+  await expect.element(github).toBeChecked();
+  await github.click();
+  await expect.element(github).not.toBeChecked();
+  await github.click();
+  await expect.element(github).toBeChecked();
+  await expect.element(screen.getByRole("group", { name: "插件分类" })).not.toBeInTheDocument();
+  await expect.element(screen.getByText("仅手动", { exact: true })).toBeVisible();
+  await filter.fill("github");
+  await expect.element(notion).not.toBeInTheDocument();
+  await expect.element(github).toBeVisible();
+  await filter.fill("");
+  await screen.getByRole("button", { name: "浏览目录" }).click();
+  await expect.element(page.getByRole("dialog")).toBeVisible();
+  if (import.meta.env.VITE_CAPTURE_CAUSAL === "1") {
+    await page.screenshot({ path: "node_modules/.cache/shared-plugins/directory.png" });
+  }
+  await expect
+    .element(page.getByRole("dialog").getByRole("button", { name: /Gmail/ }))
+    .not.toBeInTheDocument();
+  await dialog.getByRole("button", { name: /高级选项/ }).click();
+  await expect.element(dialog.getByRole("button", { name: /Gmail/ })).toBeVisible();
+  await expect.element(dialog.getByRole("button", { name: /GitHub/ })).not.toBeInTheDocument();
+  await page.getByRole("button", { name: "科研学习" }).click();
+  await expect
+    .element(page.getByRole("dialog").getByRole("button", { name: /arXiv/ }))
+    .toBeVisible();
+  await expect
+    .element(page.getByRole("dialog").getByRole("button", { name: /Notion/ }))
+    .not.toBeInTheDocument();
+  await page.getByRole("button", { name: "可直接使用", exact: true }).click();
+  await page.getByRole("searchbox", { name: "搜索目录" }).fill("GitHub");
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: /GitHub/ })
+    .click();
+  await page.getByRole("radio", { name: "全部权限" }).click();
+  if (import.meta.env.VITE_CAPTURE_CAUSAL === "1") {
+    await page.screenshot({ path: "node_modules/.cache/shared-plugins/details.png" });
+  }
+  await page.getByRole("button", { name: "保存", exact: true }).click();
+  await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+  expect(plugins.find((p) => p.id === "github")?.access).toBe("full");
+  await screen.getByRole("button", { name: "GitHub", exact: true }).click();
+  const allowAgents = page.getByRole("radio", { name: "全部权限" });
+  await expect.element(allowAgents).toBeChecked();
+  await page.getByLabelText("访问令牌").fill("replacement-test-token");
+  await expect.element(allowAgents).not.toBeChecked();
+  await page.getByRole("radio", { name: "仅搜索" }).click();
+  await page.getByLabelText("访问令牌").fill("replacement-test-token-more");
+  await expect.element(page.getByRole("radio", { name: "仅搜索" })).toBeChecked();
+  await page.getByRole("button", { name: "取消", exact: true }).click();
+  const publicPlugin = screen.getByRole("switch", { name: "启用 城市天气" });
+  await publicPlugin.click();
+  await expect.element(publicPlugin).toBeChecked();
+  await publicPlugin.click();
+  await expect.element(publicPlugin).not.toBeChecked();
+  await screen.getByRole("button", { name: "城市天气", exact: true }).click();
+  await page.getByRole("button", { name: "移除连接", exact: true }).click();
+  await page.getByRole("button", { name: "确认移除", exact: true }).click();
+  await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+  await expect.element(publicPlugin).not.toBeChecked();
+  expect(plugins.find((p) => p.id === "weather")?.revision).toBeNull();
+  await router.navigate({ href: `/${ENVIRONMENT_ID}/${thread.id}` });
+  await screen.getByRole("button", { name: "工具与指令" }).click();
+  await page.getByRole("menuitem", { name: /^共享插件/ }).click();
+  await page.getByRole("textbox", { name: "关键词或 owner/repo" }).fill("TypeScript");
+  await page.getByRole("button", { name: "查询", exact: true }).click();
+  await page.getByRole("checkbox", { name: "microsoft/TypeScript", exact: true }).click();
+  expect(searches).toEqual([{ id: "github", revision: "v1", query: "TypeScript" }]);
+  if (import.meta.env.VITE_CAPTURE_CAUSAL === "1") {
+    await page.screenshot({ path: "node_modules/.cache/shared-plugins/preview.png" });
+  }
+  await page.getByRole("button", { name: /^插入所选内容/ }).click();
+  const editor = page.getByTestId("composer-editor");
+  await vi.waitFor(() =>
+    expect(editor.element().textContent).toContain("https://github.com/microsoft/TypeScript"),
+  );
+  expect(editor.element().textContent).not.toContain("TypeScript-Website");
+  const sent = () => dispatchedCommands().filter((c) => c.type === "message.dispatch");
+  expect(sent()).toHaveLength(0);
+  await userEvent.click(editor);
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(sent()).toHaveLength(1));
+  expect(sent()[0]?.text).toContain("https://github.com/microsoft/TypeScript");
+  expect(sent()[0]?.text).not.toContain("TypeScript-Website");
+
+  await router.navigate({ href: "/settings/plugins?machine=" + ENVIRONMENT_ID });
+  await screen.getByRole("button", { name: "GitHub", exact: true }).click();
+  await page.getByRole("button", { name: "移除连接" }).click();
+  await page.getByRole("button", { name: "确认移除" }).click();
+  await expect.element(github).not.toBeInTheDocument();
+  await screen.getByRole("button", { name: "浏览目录" }).click();
+  await dialog.getByRole("button", { name: /高级选项/ }).click();
+  await expect.element(dialog.getByRole("button", { name: /GitHub/ })).toBeVisible();
 });

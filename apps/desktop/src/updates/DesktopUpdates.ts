@@ -78,6 +78,11 @@ interface DesktopPreparedUpdateInstallResult extends DesktopUpdateActionResult {
 const AppUpdateYmlConfig = Schema.Record(Schema.String, Schema.String);
 type AppUpdateYmlConfig = typeof AppUpdateYmlConfig.Type;
 
+const isCoreGitHubFeed = (feed: AppUpdateYmlConfig | undefined) =>
+  feed?.provider === coreGitHub.provider &&
+  feed.owner === coreGitHub.owner &&
+  feed.repo === coreGitHub.repo;
+
 const UpdateInfo = Schema.Struct({
   version: Schema.String,
   // Malformed notes must not block update-state decoding; normalizeDesktopUpdateReleaseNotes validates separately.
@@ -435,16 +440,23 @@ export const make = Effect.gen(function* () {
   // through such a switch, and never below that release: version order alone cannot tell whether
   // a Stable knows a Nightly's migrations.
   const releaseFloorRef = yield* Ref.make(Option.none<string>());
-  const offerable = (version: string, state: DesktopUpdateState) =>
-    Ref.get(releaseFloorRef).pipe(
-      Effect.map(
-        (floor) =>
-          desktopUpdateChannelOf(version) === state.channel &&
-          (Option.isSome(floor)
-            ? compareSemverVersions(version, floor.value) >= 0
-            : desktopUpdateChannelOf(environment.appVersion) === state.channel),
-      ),
+  const offerable = Effect.fn("desktop.updates.offerable")(function* (
+    version: string,
+    state: DesktopUpdateState,
+  ) {
+    // Core 0.4.0 shipped as 4.0.0, so a stale mirror can offer it as an upgrade.
+    if (version === "4.0.0" && policy.feedUrl === undefined) {
+      const feed = Option.getOrUndefined(yield* Ref.get(appUpdateYmlConfigRef));
+      if ((yield* Ref.get(coreSource)) !== null || isCoreGitHubFeed(feed)) return false;
+    }
+    const floor = yield* Ref.get(releaseFloorRef);
+    return (
+      desktopUpdateChannelOf(version) === state.channel &&
+      (Option.isSome(floor)
+        ? compareSemverVersions(version, floor.value) >= 0
+        : desktopUpdateChannelOf(environment.appVersion) === state.channel)
     );
+  });
   const updateStateRef = yield* Ref.make<DesktopUpdateState>(
     createInitialDesktopUpdateState(
       environment.appVersion,
@@ -1388,8 +1400,7 @@ export const make = Effect.gen(function* () {
         environment.platform === "darwin" &&
           !mockUpdates &&
           policy.feedUrl === undefined &&
-          (coreMirror ||
-            (feed?.provider === "github" && feed.owner === "xiaoyu11290" && feed.repo === "Core")),
+          (coreMirror || isCoreGitHubFeed(feed)),
       );
 
       const notAppliedVersion = yield* readNotAppliedInstallVersion;

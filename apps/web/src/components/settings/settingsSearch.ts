@@ -22,6 +22,7 @@ import type { ResolvedSettingsScope } from "./settingsScope";
 
 export type SettingsPath =
   | "/settings/import"
+  | "/settings/plugins"
   | "/settings/models"
   | "/settings/memory"
   | "/settings/core"
@@ -114,6 +115,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/keybindings": msg("Keybindings"),
   "/settings/snap-shot": msg("SnapShots"),
   "/settings/providers": msg("Agent connections"),
+  "/settings/plugins": msg("Plugins"),
   "/settings/threads": msg("Threads"),
   "/settings/browser": msg("Browser"),
   "/settings/devices": msg("Devices"),
@@ -131,6 +133,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
 
 const CORE_SECTION_LABELS_ZH: Partial<Record<SettingsPath, string>> = {
   "/settings/providers": "Agent 与账号",
+  "/settings/plugins": "插件",
   "/settings/models": "模型与分工",
   "/settings/core": "主对话与任务",
   "/settings/general": "常规",
@@ -180,6 +183,7 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
     paths: [
       "/settings/providers",
       "/settings/models",
+      "/settings/plugins",
       "/settings/core",
       "/settings/scheduled-tasks",
     ],
@@ -307,6 +311,15 @@ export const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/appearance",
   },
   { id: "section-import", title: "Data import", to: "/settings/import" },
+  {
+    id: "section-plugins",
+    title: "Plugins",
+    to: "/settings/plugins",
+    scope: "environment",
+    searchTerms: [
+      "shared plugins connections authorization advanced GitHub Notion Google Drive Gmail Calendar Outlook Canva Microsoft Learn 高德 飞书 天气 车票 12306 arxiv Hugging Face huggingface openalex 论文 学术 研究 插件 授权 共享 连接 邮件 邮箱 文件 日历 云端硬盘 云文档 设计 高级选项",
+    ],
+  },
   {
     id: "section-models",
     title: "Models",
@@ -1571,6 +1584,7 @@ export type SettingsSearchItemId = (typeof SETTINGS_SEARCH_ITEMS)[number]["id"];
 const SEARCH_ITEMS_BY_ID = new Map(SETTINGS_SEARCH_ITEMS.map((item) => [item.id, item] as const));
 
 const SETTINGS_SEARCH_TITLE_MESSAGES: Readonly<Record<string, string>> = {
+  "section-plugins": "插件",
   "motion-mode": "动画效果",
   "interaction-style": "交互风格",
   "core-default-model-notes": "默认模型备注",
@@ -1646,6 +1660,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/snap-shot": null,
   "/settings/keybindings": null,
   "/settings/providers": null,
+  "/settings/plugins": "environment",
   "/settings/threads": null,
   "/settings/browser": null,
   "/settings/devices": null,
@@ -1668,12 +1683,7 @@ const MERGED_SETTINGS_PAGES: Readonly<Record<string, readonly [SettingsPath, str
     "/settings/worktrees": ["/settings/source-control", "worktree-creation"],
     "/settings/diffs": ["/settings/source-control", "diffs"],
   };
-const RETIRED_RESOURCE_PATHS = new Set([
-  "/settings/mcp",
-  "/settings/skills",
-  "/settings/plugins",
-  "/settings/prompts",
-]);
+const RETIRED_RESOURCE_PATHS = new Set(["/settings/mcp", "/settings/skills", "/settings/prompts"]);
 const RENAMED_SETTINGS_PATHS: Readonly<Record<string, SettingsPath>> = {
   "/settings/integrations": "/settings/browser",
   "/settings/storage": "/settings/maintenance",

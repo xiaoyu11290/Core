@@ -1,23 +1,21 @@
-import { localizeMobileString } from "../../i18n/mobileStrings";
+import { AudioTransport } from "./AudioTransport";
 import { Button } from "../../components/ui/Button";
 import { useAudioPlayerStatus } from "expo-audio";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { AppState, View } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useFullscreenVideoOpen, useMediaAudioSessionHold } from "../../lib/videoAudioSession";
 import { createAudioPlaybackSession } from "../../lib/audioSession";
 import { usePlaybackAudioPlayer } from "../voice-input/usePlaybackAudioPlayer";
 
-function timestamp(seconds: number) {
-  const value = Number.isFinite(seconds) ? Math.max(0, Math.floor(seconds)) : 0;
-  return `${Math.floor(value / 60)}:${String(value % 60).padStart(2, "0")}`;
-}
-
-export function AudioFilePreview(props: { uri: string; onRetry: () => void }) {
+export function AudioFilePreview(props: { name?: string; uri: string; onRetry: () => void }) {
   const player = usePlaybackAudioPlayer(props.uri);
   const status = useAudioPlayerStatus(player);
   const [playbackRequested, setPlaybackRequested] = useState(false);
-  const playback = createAudioPlaybackSession(player, false, setPlaybackRequested);
+  const playback = useMemo(
+    () => createAudioPlaybackSession(player, false, setPlaybackRequested),
+    [player],
+  );
   const [seekError, setSeekError] = useState(false);
   // Video teardown deactivates the shared iOS session, which would stop this player.
   useMediaAudioSessionHold(status.playing);
@@ -37,51 +35,37 @@ export function AudioFilePreview(props: { uri: string; onRetry: () => void }) {
       playback.pause();
     };
   }, [playback]);
+  const duration = Number.isFinite(status.duration) ? Math.max(0, status.duration) : 0;
+  const currentTime = Number.isFinite(status.currentTime) ? Math.max(0, status.currentTime) : 0;
   const seek = (seconds: number) => {
     setSeekError(false);
-    void player.seekTo(seconds).catch(() => setSeekError(true));
+    void player.seekTo(Math.min(duration, Math.max(0, seconds))).catch(() => setSeekError(true));
   };
   return (
     <View className="flex-1 items-center justify-center gap-5 p-6">
-      <Text className="text-foreground-muted">
-        {timestamp(status.currentTime)} / {timestamp(status.duration)}
-      </Text>
-      <View className="flex-row items-center gap-4">
-        <Button
-          label="−15s"
-          tone="text"
-          accessibilityLabel={localizeMobileString("Back 15 seconds")}
-          disabled={!status.isLoaded}
-          onPress={() => seek(Math.max(0, status.currentTime - 15))}
-        />
-        <Button
-          label={
-            playbackRequested || status.playing ? "Pause" : !status.isLoaded ? "Loading…" : "Play"
+      <AudioTransport
+        name={props.name}
+        currentTime={currentTime}
+        duration={duration}
+        playing={playbackRequested || status.playing}
+        canSeek={status.isLoaded && duration > 0}
+        loading={!status.isLoaded && !playbackRequested}
+        seek={seek}
+        toggle={() => {
+          if (status.playing || playback.requested) {
+            playback.pause();
+            return;
           }
-          tone="secondary"
-          disabled={!status.isLoaded && !playbackRequested}
-          onPress={() => {
-            if (status.playing || playback.requested) playback.pause();
-            else {
-              setSeekError(false);
-              void playback
-                .play(
-                  status.didJustFinish || status.currentTime >= status.duration
-                    ? () => player.seekTo(0)
-                    : undefined,
-                )
-                .catch(() => setSeekError(true));
-            }
-          }}
-        />
-        <Button
-          label="+15s"
-          tone="text"
-          accessibilityLabel={localizeMobileString("Forward 15 seconds")}
-          disabled={!status.isLoaded}
-          onPress={() => seek(Math.min(status.duration, status.currentTime + 15))}
-        />
-      </View>
+          setSeekError(false);
+          void playback
+            .play(
+              status.didJustFinish || (duration > 0 && currentTime >= duration)
+                ? () => player.seekTo(0)
+                : undefined,
+            )
+            .catch(() => setSeekError(true));
+        }}
+      />
       {status.error || seekError ? (
         <View className="items-center gap-3">
           <Text className="text-center text-foreground">

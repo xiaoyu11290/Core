@@ -4,7 +4,7 @@ import { localizeMobileString, MOBILE_LOCALE, type MobileLocale } from "../../i1
 
 type RemovalPlan = Pick<
   ReturnType<typeof planProjectRemoval>,
-  "targetKind" | "targetLabel" | "threadCount" | "isWholeGroup"
+  "confirmationMessage" | "targetKind" | "targetLabel" | "threadCount" | "isWholeGroup"
 >;
 
 export function projectRemovalConfirmation(
@@ -16,6 +16,7 @@ export function projectRemovalConfirmation(
   hasOtherMembers: boolean,
   locale: MobileLocale = MOBILE_LOCALE,
 ): string {
+  if (locale === "en") return plan.confirmationMessage;
   const template =
     plan.targetKind === "checkout"
       ? plan.threadCount > 0
@@ -46,17 +47,20 @@ export function projectRemovalConfirmation(
           ),
         ]),
     localizeMobileString(
-      plan.threadCount > 0
-        ? "Those threads and any archived threads are deleted from T3 Code. Provider sessions are kept."
-        : "Any archived threads are deleted from T3 Code. Provider sessions are kept.",
+      "All threads in the selected entries, including child and archived threads, will be removed from Core. Queued, running, or waiting work will be cancelled.",
       locale,
     ),
     localizeMobileString(
-      plan.isWholeGroup && !hasOtherMembers
-        ? "This removes only the project entries, not the files on disk."
-        : "Other entries in this grouped project are unaffected.",
+      "Removing an entry does not directly delete the project folder. Your cleanup settings may remove Core-managed Git worktrees; save any files you need outside those worktrees first.",
       locale,
     ),
+    localizeMobileString(
+      "Core may remove its copies of chat attachments. Core does not ask your provider to delete its history.",
+      locale,
+    ),
+    ...(!plan.isWholeGroup || hasOtherMembers
+      ? [localizeMobileString("Other entries in this grouped project are unaffected.", locale)]
+      : []),
     localizeMobileString("This action cannot be undone.", locale),
   ].join("\n");
 }

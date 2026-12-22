@@ -3,6 +3,19 @@ const path = require("node:path");
 
 const { withDangerousMod } = require("expo/config-plugins");
 
+// CocoaPods reads Node's UTF-8 paths as binary. Hermes interpolates them into UTF-8 Ruby strings.
+const NODE_PATH_ENCODING = `module CoreNodePaths
+  def execute_command(executable, *args)
+    output = super
+    return output unless executable == 'node' && output.encoding == Encoding::BINARY
+    utf8 = output.dup.force_encoding('UTF-8')
+    utf8.valid_encoding? ? utf8 : output
+  end
+end
+Pod::Executable.singleton_class.prepend(CoreNodePaths)
+
+`;
+
 const MARKER = "# t3code: repair cached CocoaPods UUID allocation before SPM integration";
 const UUID_REPAIR = `${MARKER}
     pods_project = installer.pods_project
@@ -32,20 +45,21 @@ module.exports = function withIosCocoaPodsUuidCache(config) {
       const podfilePath = path.join(nextConfig.modRequest.platformProjectRoot, "Podfile");
       const podfile = fs.readFileSync(podfilePath, "utf8");
 
-      if (podfile.includes(MARKER)) {
-        return nextConfig;
-      }
-
       const postInstallStart = "post_install do |installer|\n";
       if (!podfile.includes(postInstallStart)) {
         throw new Error("Unable to repair CocoaPods UUID allocation: post_install is missing.");
       }
 
-      fs.writeFileSync(
-        podfilePath,
-        podfile.replace(postInstallStart, `${postInstallStart}${UUID_REPAIR}`),
-        "utf8",
-      );
+      let next = podfile.includes(MARKER)
+        ? podfile
+        : podfile.replace(postInstallStart, `${postInstallStart}${UUID_REPAIR}`);
+      if (
+        Buffer.byteLength(podfilePath) !== podfilePath.length &&
+        !next.includes(NODE_PATH_ENCODING)
+      ) {
+        next = NODE_PATH_ENCODING + next;
+      }
+      if (next !== podfile) fs.writeFileSync(podfilePath, next, "utf8");
       return nextConfig;
     },
   ]);

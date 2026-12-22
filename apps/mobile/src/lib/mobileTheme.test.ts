@@ -225,6 +225,18 @@ describe("mobile themes", () => {
   });
 
   it("migrates one theme choice to both appearances and preserves independent choices", () => {
+    expect(resolveMobileThemeIds({}, "core-forest")).toEqual({
+      light: "core-forest",
+      dark: "core-forest",
+    });
+    expect(resolveMobileThemeIds({ darkThemeId: "iris" }, "core-forest")).toEqual({
+      light: "core-forest",
+      dark: "iris",
+    });
+    expect(resolveMobileThemeIds({ themeId: "t3-code" }, "core-forest")).toEqual({
+      light: "t3-code",
+      dark: "t3-code",
+    });
     expect(resolveMobileThemeIds({ themeId: "grove" })).toEqual({
       light: "grove",
       dark: "grove",

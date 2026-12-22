@@ -7,6 +7,8 @@ import {
   mobileServerUpdateFailure,
   type EnvironmentActionFailure,
 } from "./environmentUpdateDisplay";
+import { corePhone } from "../core/corePhone";
+import { coreAgentDirectory } from "../core/coreAgents";
 import { formatMobileMessage } from "../../i18n/mobileDisplayStrings";
 import {
   environmentUpdateConfirmation,
@@ -262,7 +264,7 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
             ) : null}
             {config && !outdated ? (
               <>
-                <SettingsSection title="T3 Code">
+                <SettingsSection title={corePhone ? "Core 电脑版" : "T3 Code"}>
                   <View className="gap-1 p-4">
                     <Text localize={false} className="text-base text-foreground">
                       {formatMobileMessage("Version {0}", [version])}
@@ -347,10 +349,10 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                     />
                   ) : null}
                 </SettingsSection>
-                <SettingsSection title="Providers">
+                <SettingsSection title={corePhone ? "Agent 与账号" : "Providers"}>
                   <SettingsActionRow
                     icon="arrow.clockwise"
-                    label="Refresh providers"
+                    label={corePhone ? "刷新 Agent 状态" : "Refresh providers"}
                     disabled={busy || !canRead}
                     loading={pending === "refresh"}
                     onPress={() => {
@@ -371,80 +373,81 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                       });
                     }}
                   />
-                  {config.providers
-                    .filter((provider) => provider.enabled)
-                    .map((provider) => (
-                      <View key={provider.instanceId}>
-                        <View className="gap-1 p-4">
-                          <View className="flex-row items-center gap-2">
-                            <ProviderIcon
-                              provider={provider.driver}
-                              instanceId={provider.instanceId}
-                              iconUrl={provider.iconUrl}
-                              size={18}
-                            />
-                            <Text
-                              localize={false}
-                              className="min-w-0 flex-1 text-base font-t3-medium text-foreground"
-                            >
-                              {provider.displayName ?? provider.driver}
-                            </Text>
-                          </View>
-                          <Text localize={false} className="text-sm text-foreground-muted">
-                            {environmentProviderVersion(provider)}
-                          </Text>
-                          {provider.updateState && provider.updateState.status !== "idle" ? (
-                            <Text
-                              localize={false}
-                              selectable
-                              className={
-                                provider.updateState.status === "failed"
-                                  ? "text-sm text-danger-foreground"
-                                  : "text-sm text-foreground-muted"
-                              }
-                            >
-                              {environmentProviderUpdateState(provider.updateState)}
-                            </Text>
-                          ) : null}
-                          {provider.compatibilityAdvisory?.message ? (
-                            <Text
-                              localize={false}
-                              selectable
-                              className="text-sm text-foreground-muted"
-                            >
-                              {provider.compatibilityAdvisory.message}
-                            </Text>
-                          ) : null}
-                          {provider.unavailableReason || provider.message ? (
-                            <Text
-                              localize={false}
-                              selectable
-                              className="text-sm text-foreground-muted"
-                            >
-                              {provider.unavailableReason ?? provider.message}
-                            </Text>
-                          ) : null}
-                          {provider.versionAdvisory?.status === "behind_latest" &&
-                          !provider.versionAdvisory.canUpdate ? (
-                            <Text className="text-sm text-foreground-muted">
-                              Update this provider on the environment's machine.
-                            </Text>
-                          ) : null}
-                        </View>
-                        {canUpdateEnvironmentProvider(provider) ? (
-                          <SettingsActionRow
-                            icon="arrow.up.circle"
-                            localizeLabel={false}
-                            label={formatMobileMessage("Update {0}", [
-                              provider.displayName ?? provider.driver,
-                            ])}
-                            disabled={busy || !canManageProviders}
-                            loading={pending === provider.instanceId}
-                            onPress={() => requestProviderUpdate(provider)}
+                  {(corePhone
+                    ? coreAgentDirectory(config.providers, config.settings, config.managedPolicy)
+                    : config.providers.filter((provider) => provider.enabled)
+                  ).map((provider) => (
+                    <View key={provider.instanceId}>
+                      <View className="gap-1 p-4">
+                        <View className="flex-row items-center gap-2">
+                          <ProviderIcon
+                            provider={provider.driver}
+                            instanceId={provider.instanceId}
+                            iconUrl={provider.iconUrl}
+                            size={18}
                           />
+                          <Text
+                            localize={false}
+                            className="min-w-0 flex-1 text-base font-t3-medium text-foreground"
+                          >
+                            {provider.displayName ?? provider.driver}
+                          </Text>
+                        </View>
+                        <Text localize={false} className="text-sm text-foreground-muted">
+                          {environmentProviderVersion(provider)}
+                        </Text>
+                        {provider.updateState && provider.updateState.status !== "idle" ? (
+                          <Text
+                            localize={false}
+                            selectable
+                            className={
+                              provider.updateState.status === "failed"
+                                ? "text-sm text-danger-foreground"
+                                : "text-sm text-foreground-muted"
+                            }
+                          >
+                            {environmentProviderUpdateState(provider.updateState)}
+                          </Text>
+                        ) : null}
+                        {provider.compatibilityAdvisory?.message ? (
+                          <Text
+                            localize={false}
+                            selectable
+                            className="text-sm text-foreground-muted"
+                          >
+                            {provider.compatibilityAdvisory.message}
+                          </Text>
+                        ) : null}
+                        {provider.unavailableReason || provider.message ? (
+                          <Text
+                            localize={false}
+                            selectable
+                            className="text-sm text-foreground-muted"
+                          >
+                            {provider.unavailableReason ?? provider.message}
+                          </Text>
+                        ) : null}
+                        {provider.versionAdvisory?.status === "behind_latest" &&
+                        !provider.versionAdvisory.canUpdate ? (
+                          <Text className="text-sm text-foreground-muted">
+                            Update this provider on the environment's machine.
+                          </Text>
                         ) : null}
                       </View>
-                    ))}
+                      {canUpdateEnvironmentProvider(provider) ? (
+                        <SettingsActionRow
+                          icon="arrow.up.circle"
+                          localizeLabel={false}
+                          label={formatMobileMessage("Update {0}", [
+                            provider.displayName ?? provider.driver,
+                          ])}
+                          disabled={busy || !canManageProviders}
+                          loading={pending === provider.instanceId}
+                          onPress={() => requestProviderUpdate(provider)}
+                        />
+                      ) : null}
+                    </View>
+                  ))}
                 </SettingsSection>
               </>
             ) : null}

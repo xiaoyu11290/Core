@@ -21,7 +21,7 @@ import { authClientMetadata } from "../lib/authClientMetadata";
 import * as Runtime from "../lib/runtime";
 import * as MobileStorage from "../persistence/mobile-storage";
 import { appAtomRegistry } from "../state/atom-registry";
-import { mobileApplicationActiveWakeup } from "./app-state-wakeups";
+import { makeNetworkPathTracker, mobileApplicationActiveWakeup } from "./app-state-wakeups";
 import * as EnvironmentOwnedDataCleanup from "./environment-owned-data-cleanup";
 import * as ConnectionStorage from "./storage";
 
@@ -49,16 +49,19 @@ const layerConnectivity = Connectivity.layer({
     Effect.acquireRelease(
       Effect.sync(() => {
         let active = true;
+        let generation = 0;
         const networkSubscription = Network.addNetworkStateListener((state) => {
+          generation++;
           Queue.offerUnsafe(queue, networkStatus(state));
         });
         const appStateSubscription = AppState.addEventListener("change", (state) => {
           if (state !== "active") {
             return;
           }
+          const requested = ++generation;
           void Network.getNetworkStateAsync()
             .then((current) => {
-              if (active) {
+              if (active && requested === generation) {
                 Queue.offerUnsafe(queue, networkStatus(current));
               }
             })
@@ -82,23 +85,17 @@ const networkPathChanges = Stream.callback<"network-changed">((queue) =>
   Effect.acquireRelease(
     Effect.sync(() => {
       let active = true;
-      let previous: Network.NetworkStateType | undefined;
-      const record = (state: Network.NetworkState) => {
-        const type = state.isConnected === true ? state.type : undefined;
-        if (previous !== undefined && type !== undefined && type !== previous) {
-          Queue.offerUnsafe(queue, "network-changed");
-        }
-        previous = type ?? previous;
-      };
-      // Seed the current type: the listener reports only changes and would miss the first move.
+      let heard = false;
+      const changed = makeNetworkPathTracker();
+      const subscription = Network.addNetworkStateListener((state) => {
+        heard = true;
+        if (active && changed(state)) Queue.offerUnsafe(queue, "network-changed");
+      });
       void Network.getNetworkStateAsync()
         .then((state) => {
-          if (active && previous === undefined && state.isConnected === true) {
-            previous = state.type;
-          }
+          if (active && !heard) changed(state);
         })
         .catch(() => undefined);
-      const subscription = Network.addNetworkStateListener(record);
       return {
         remove: () => {
           active = false;

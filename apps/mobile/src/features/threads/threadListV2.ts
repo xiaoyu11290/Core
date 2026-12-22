@@ -1,4 +1,4 @@
-import { localizeMobileString } from "../../i18n/mobileStrings";
+import { localizeMobileString, MOBILE_LOCALE, type MobileLocale } from "../../i18n/mobileStrings";
 import {
   canSnooze,
   effectiveSnoozed,
@@ -302,30 +302,33 @@ export function resolveThreadListV2Status(
   return "ready";
 }
 
-export function threadListV2RowAccessibilityLabel(input: {
-  readonly title: string;
-  readonly variant: "card" | "slim";
-  readonly woke: boolean;
-  readonly statusLabel: string | undefined;
-  readonly timeLabel: string;
-  readonly snoozeWakeLabel: string | undefined;
-  readonly providerNameLabel: string | null;
-  readonly hasQueuedMessages: boolean;
-  readonly regeneratingTitle: boolean;
-}): string {
+export function threadListV2RowAccessibilityLabel(
+  input: {
+    readonly title: string;
+    readonly variant: "card" | "slim";
+    readonly woke: boolean;
+    readonly statusLabel: string | undefined;
+    readonly timeLabel: string;
+    readonly snoozeWakeLabel: string | undefined;
+    readonly providerNameLabel: string | null;
+    readonly hasQueuedMessages: boolean;
+    readonly regeneratingTitle: boolean;
+  },
+  locale: MobileLocale = MOBILE_LOCALE,
+): string {
   // Mirrors the row's meta line: a card shows Woke, else its status, else the time.
   const meta =
     input.variant === "slim"
       ? (input.snoozeWakeLabel ?? input.timeLabel)
       : input.woke
-        ? localizeMobileString("Woke")
+        ? "Woke"
         : (input.statusLabel ?? input.timeLabel);
   return [
     input.title,
-    meta,
+    localizeMobileString(meta, locale),
     input.providerNameLabel,
-    input.hasQueuedMessages ? localizeMobileString("messages queued to send") : null,
-    input.regeneratingTitle ? localizeMobileString("regenerating title") : null,
+    input.hasQueuedMessages ? localizeMobileString("messages queued to send", locale) : null,
+    input.regeneratingTitle ? localizeMobileString("regenerating title", locale) : null,
   ]
     .filter((part) => part !== null)
     .join(", ");

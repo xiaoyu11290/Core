@@ -110,14 +110,19 @@ const TAILSCALE_SSH = { status: STATUS_UP, prefs: prefsJson({ RunSSH: true, Want
 const TAILSCALE_DOWN = { status: { exitCode: 1, stdout: "" }, prefs: { exitCode: 1, stdout: "" } };
 
 describe("RemoteOpenTargets", () => {
-  it.effect("does not discover remote SSH targets in Core local-only desktop sessions", () =>
+  it.effect("keeps SSH discovery off for Core desktop even when phones can pair", () =>
     Effect.gen(function* () {
-      const targets = yield* resolveTargets({
-        sshd: { ipv4: true, ipv6: true },
-        tailscale: TAILSCALE_SSH,
-        hostname: "bb-1",
-      }).pipe(Effect.provideService(HostProcess.Environment, { CORE_DESKTOP_LOCAL_ONLY: "1" }));
-      expect(targets).toEqual([]);
+      for (const environment of [
+        { CORE_DESKTOP_LOCAL_ONLY: "1" },
+        { CORE_DESKTOP_POLICY: "personal" },
+      ]) {
+        const targets = yield* resolveTargets({
+          sshd: { ipv4: true, ipv6: true },
+          tailscale: TAILSCALE_SSH,
+          hostname: "bb-1",
+        }).pipe(Effect.provideService(HostProcess.Environment, environment));
+        expect(targets).toEqual([]);
+      }
     }),
   );
 

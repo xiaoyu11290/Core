@@ -1,3 +1,4 @@
+import { taskDraftKey } from "./task-draft-key";
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts";
 import { scopedThreadKey } from "../lib/scopedEntities";
 import { appAtomRegistry } from "./atom-registry";
@@ -32,7 +33,10 @@ export async function editPendingThreadMessage(message: QueuedThreadMessage): Pr
     return false;
   }
   holdEditingQueuedMessage(message.messageId);
-  const draftKey = scopedThreadKey(message.environmentId, message.threadId);
+  const draftKey = taskDraftKey(
+    scopedThreadKey(message.environmentId, message.threadId),
+    message.projectTaskThreadId,
+  );
   let rollback: {
     snapshot: ReturnType<typeof getComposerDraftSnapshot>;
     merged: ReturnType<typeof getComposerDraftSnapshot>;

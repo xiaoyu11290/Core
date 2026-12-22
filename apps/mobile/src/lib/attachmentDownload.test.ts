@@ -4,6 +4,7 @@ import type { MobileLocale } from "../i18n/mobileStrings";
 const mocks = vi.hoisted(() => ({
   locale: "en" as MobileLocale,
   directories: new Set<string>(),
+  scans: vi.fn(),
   deleted: vi.fn(),
   download: vi.fn(),
   copy: vi.fn(),
@@ -35,6 +36,7 @@ vi.mock("expo-file-system", () => {
     }
 
     list(): Directory[] {
+      mocks.scans(this.uri);
       const prefix = `${this.uri}/`;
       return [...mocks.directories]
         .filter((uri) => uri.startsWith(prefix) && !uri.slice(prefix.length).includes("/"))
@@ -82,6 +84,7 @@ vi.mock("../i18n/mobileStrings", async (importOriginal) => {
 });
 
 import {
+  pruneExpiredAttachmentDownloads,
   nativeViewerErrorMessage,
   downloadAndShareAttachment,
   downloadAttachmentForPreview,
@@ -101,6 +104,7 @@ beforeEach(() => {
   mocks.open.mockReset();
   mocks.open.mockResolvedValue(undefined);
   mocks.directories.clear();
+  mocks.scans.mockReset();
   mocks.deleted.mockReset();
   mocks.download.mockReset();
   mocks.copy.mockReset();
@@ -242,6 +246,23 @@ describe("downloadAndShareAttachment", () => {
       expect(mocks.deleted).toHaveBeenCalledTimes(1);
     },
   );
+
+  it("removes only expired downloads at startup and skips repeat scans while previewing", async () => {
+    const dir = "file:///cache/t3-attachment-downloads";
+    const uuid = "-00000000-0000-4000-8000-123456789123";
+    const expired = dir + "/" + (NOW - DAY_MS - 1) + uuid;
+    const fresh = dir + "/" + (NOW - 1000) + uuid;
+    for (const path of [dir, expired, fresh, dir + "/other"]) mocks.directories.add(path);
+    await pruneExpiredAttachmentDownloads();
+    expect(mocks.deleted.mock.calls).toEqual([[expired]]);
+    for (let i = 0; i < 3; i++)
+      await downloadAndShareAttachment({ ...input, signal: new AbortController().signal });
+    expect(mocks.scans).toHaveBeenCalledTimes(1);
+    vi.mocked(Date.now).mockReturnValue(NOW + DAY_MS);
+    await downloadAndShareAttachment({ ...input, signal: new AbortController().signal });
+    expect(mocks.scans).toHaveBeenCalledTimes(2);
+    expect(mocks.deleted.mock.calls).toEqual([[expired], [fresh]]);
+  });
 
   it("does not prune an active export even if it passes the cache expiry", async () => {
     const opened = Promise.withResolvers<void>();

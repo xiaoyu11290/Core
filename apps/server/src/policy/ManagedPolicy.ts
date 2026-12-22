@@ -176,11 +176,14 @@ export const load = Effect.fn("ManagedPolicy.load")(function* (path: string) {
 const make = Effect.gen(function* () {
   // Source builds may read a policy from elsewhere so it can be tried without root. Release
   // builds never do: any override a user can set is a way around the policy.
-  const localOnly = yield* Config.String("CORE_DESKTOP_LOCAL_ONLY").pipe(
-    Effect.orElseSucceed(() => "0"),
-  );
+  const localOnly =
+    (yield* Config.String("CORE_DESKTOP_LOCAL_ONLY").pipe(Effect.orElseSucceed(() => "0"))) === "1";
+  const coreDesktop =
+    localOnly ||
+    (yield* Config.String("CORE_DESKTOP_POLICY").pipe(Effect.orElseSucceed(() => ""))) ===
+      "personal";
   const devPath =
-    localOnly !== "1" && telemetryChannel === "dev"
+    !coreDesktop && telemetryChannel === "dev"
       ? yield* Config.option(Config.String("T3CODE_DEV_MANAGED_POLICY_PATH")).pipe(
           Effect.orElseSucceed(() => Option.none<string>()),
         )
@@ -188,15 +191,17 @@ const make = Effect.gen(function* () {
   const platform = yield* HostProcess.Platform;
   const policy = yield* Option.match(devPath, {
     onSome: load,
-    onNone: () =>
-      (localOnly === "1" ? readCoreDesktopPolicy : readManagedPolicy)(
-        platform,
-        ManagedProviders.knownDriverLabels().map(({ driver }) => driver),
-      ).pipe(
+    onNone: () => {
+      const drivers = ManagedProviders.knownDriverLabels().map(({ driver }) => driver);
+      const policyFile = coreDesktop
+        ? readCoreDesktopPolicy(platform, drivers, { localOnly })
+        : readManagedPolicy(platform, drivers);
+      return policyFile.pipe(
         Effect.flatMap((found) =>
           fromDocument(found?.source ?? managedPolicyPath(platform), found?.document),
         ),
-      ),
+      );
+    },
   });
   const path = policy.path;
   if (policy.summary !== undefined) {

@@ -1,3 +1,4 @@
+import { EnvironmentId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import "~/index.css";
 import { userEvent, page } from "vite-plus/test/browser";
@@ -10,6 +11,7 @@ function setup() {
   const command = vi.fn();
   const model = vi.fn();
   const actions = {
+    environmentId: EnvironmentId.make("test-composer"),
     pickItems: vi.fn((pickFiles: () => void) => pickFiles()),
     commands: [{ name: "inspect", description: "Inspect this session" }],
     command,
@@ -46,6 +48,7 @@ it("opens shared actions and runs the selected agent's command without a Codex p
   expect(actions.plan).not.toHaveBeenCalled();
   const add = screen.getByRole("button", { name: "Tools and commands" });
   await add.click();
+  await expect.element(page.getByRole("menuitem", { name: /^Shared plugins/i })).toBeVisible();
   await expect.element(page.getByRole("menuitem", { name: /^Plan mode/i })).toBeVisible();
   await expect.element(page.getByRole("menuitem", { name: /^Goal/i })).toBeVisible();
   await expect

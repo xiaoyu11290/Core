@@ -171,6 +171,7 @@ function convertToolbarChild(
       icon: iconFromProp(child.props.icon),
       onPress: register(child.props.onPress),
       sharesBackground: !child.props.separateBackground,
+      ...(child.props.hidesSharedBackground ? { hidesSharedBackground: true } : {}),
       tintColor: child.props.tintColor as ColorValue | undefined,
       variant:
         child.props.variant === "done" || child.props.variant === "prominent"
@@ -313,6 +314,7 @@ function NativeHeaderToolbarButton(_props: {
   readonly label?: string;
   readonly onPress?: () => void;
   readonly separateBackground?: boolean;
+  readonly hidesSharedBackground?: boolean;
   readonly tintColor?: ColorValue;
   readonly variant?: "plain" | "done" | "prominent";
   readonly identifier?: string;

@@ -1,11 +1,25 @@
 import { CloudSpeechProvider } from "@t3tools/contracts";
 import { cloudSpeechDisclosure } from "@t3tools/shared/speech";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import { localizeAlertArguments, localizeMobileString } from "./mobileStrings";
 import { mobileCloudSpeechDisclosure, localizeMobileVoiceError } from "./mobileVoiceStrings";
 
 describe("mobile strings", () => {
+  it("distinguishes Core conversations from real tasks without rewriting titles", () => {
+    vi.stubEnv("EXPO_PUBLIC_CORE_MOBILE", "1");
+    try {
+      expect(localizeMobileString("Rename thread", "zh-CN")).toBe("重命名会话");
+      expect(localizeMobileString("Scheduled tasks", "zh-CN")).toBe("定时任务");
+      expect(localizeMobileString("Providers", "zh-CN")).toBe("Agent 与账号");
+      expect(localizeMobileString('No threads matching "T3 Code 提供商".', "zh-CN")).toBe(
+        "没有与“T3 Code 提供商”匹配的会话。",
+      );
+      expect(localizeMobileString("T3 Code 的任务", "zh-CN")).toBe("T3 Code 的任务");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
   it("localizes connection, catalog and native presentation application copy", () => {
     const messages = {
       "Waiting for this connection's permissions.": "正在等待此连接的权限。",

@@ -185,13 +185,21 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
         optionsVersion={props.optionsVersion}
       />
     );
+  const listButton =
+    props.showListButton && props.onBackToList && !sidebarToggle ? (
+      <AndroidHeaderIconButton
+        accessibilityLabel="选择项目与会话"
+        icon="line.3.horizontal"
+        onPress={props.onBackToList}
+      />
+    ) : undefined;
   const header = (
     <AndroidScreenHeader
       localizeTitle={props.localizeTitle}
       title={props.title}
       titleContent={props.titleContent}
       subtitle={props.subtitle}
-      onBack={props.onClose ? undefined : props.onBack}
+      onBack={props.onClose || listButton ? undefined : props.onBack}
       leading={
         (props.onClose ? (
           <AndroidHeaderIconButton
@@ -201,6 +209,7 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
           />
         ) : undefined) ??
         props.leading ??
+        listButton ??
         // Only a real button: any leading content takes the bar's navigation slot.
         (sidebarToggle && !props.sheet ? (
           <AndroidHeaderIconButton

@@ -1,3 +1,6 @@
+import Constants from "expo-constants";
+import { officePreviewKind } from "@t3tools/shared/filePreview";
+import { OfficePreview } from "./OfficePreview.android";
 import { localizeMobileString } from "../../i18n/mobileStrings";
 import { Button } from "./Button";
 import * as Dialog from "./Dialog";
@@ -177,6 +180,21 @@ function ImagePreview(props: ImagePreviewProps) {
 function AndroidFilePreview(props: FilePreviewViewerProps) {
   const { source } = props;
   if (source.kind === "pdf") return <PdfDocumentPreview {...props} source={source} />;
+  if (source.kind === "document" && Constants.expoConfig?.extra?.androidPersonalBuild === true) {
+    const format = officePreviewKind({
+      name: source.name ?? "",
+      ...(source.mimeType ? { mimeType: source.mimeType } : {}),
+    });
+    if (format === "pptx" || format === "docx" || format === "xlsx")
+      return (
+        <OfficePreview
+          key={source.uri}
+          source={source}
+          format={format}
+          onRequestClose={props.onRequestClose}
+        />
+      );
+  }
   if (source.kind !== "image") return <DocumentPreview {...props} source={source} />;
   if (source.images[source.selectedIndex]?.actionsSource)
     return <ImagePreview source={source} onRequestClose={props.onRequestClose} />;

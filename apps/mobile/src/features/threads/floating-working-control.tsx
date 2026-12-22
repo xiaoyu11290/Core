@@ -664,7 +664,8 @@ function WorkingTimer(props: {
       numberOfLines={1}
       style={{ fontVariant: ["tabular-nums"], fontWeight: "500" }}
     >
-      Working {formatWorkingDuration(props.startedAt, toServerClock(props.environmentId, nowMs))}
+      {localizeMobileString("Working")}{" "}
+      {formatWorkingDuration(props.startedAt, toServerClock(props.environmentId, nowMs))}
     </SystemText>
   );
 }

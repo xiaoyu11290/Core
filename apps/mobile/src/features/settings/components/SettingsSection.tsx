@@ -12,8 +12,18 @@ export const SettingsSidebarContext = createContext<{ readonly selected: string 
   null,
 );
 
+const coreCard =
+  process.env.EXPO_PUBLIC_CORE_MOBILE === "1"
+    ? {
+        borderWidth: 0.5,
+        borderColor: "rgba(127,127,127,0.2)",
+        boxShadow: "0px 2px 8px rgba(0,0,0,0.035)",
+      }
+    : undefined;
+
 export function SettingsSection(props: ComponentProps<typeof ListSection>) {
-  if (!use(SettingsSidebarContext)) return <ListSection {...props} />;
+  if (!use(SettingsSidebarContext))
+    return <ListSection {...props} {...(coreCard ? { cardStyle: coreCard } : {})} />;
   return (
     <View className="gap-1">
       {props.title ? (

@@ -93,7 +93,7 @@ it("formats only the host freeze display and preserves load and duration calcula
     "Settings {0} $& 停顿了 3 秒. 其 CPU 负载过高（4 个核心上的负载为 8）。",
   );
   expect(connectionHostFreezeDisplay("Open", { ...stall, loadAverage: 1 }, "zh-CN")).toBe(
-    "Open 停顿了 3 秒. Open 上的 T3 Code 太忙，未能响应。",
+    "Open 停顿了 3 秒. Open 上的 Core 太忙，未能响应。",
   );
   expect(connectionHostFreezeDisplay("Open", undefined, "zh-CN")).toBeNull();
   expect(JSON.stringify(stall)).toBe(before);
@@ -134,7 +134,7 @@ it("separates cloud status errors from owned relay and compatibility display", (
     expect(released.statusText).toBe(
       locale === "en"
         ? released.connectionError
-        : "由于离线了一段时间，其 T3 Connect 隧道已被移除。请在该电脑上启动 T3 Code 并更新到最新版本以重新连接。",
+        : "由于离线了一段时间，其 T3 Connect 隧道已被移除。请在该电脑上启动 Core 并更新到最新版本以重新连接。",
     );
     for (const version of [
       ORCHESTRATION_PROTOCOL_VERSION - 1,

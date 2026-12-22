@@ -28,6 +28,10 @@ const fixture = vi.hoisted(() => ({
   respond: vi.fn(),
   remove: Object.assign(vi.fn(), { permissionAtom: () => "permission" }),
 }));
+vi.mock("../core/corePhone", () => ({ corePhone: false }));
+vi.mock("../core/CoreUI", () => ({}));
+vi.mock("../core/coreQueries", () => ({}));
+vi.mock("../../components/ProviderIcon", () => ({}));
 vi.mock("react-native", () => ({
   Platform: { OS: "ios" },
   View: ({

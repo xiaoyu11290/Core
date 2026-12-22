@@ -496,19 +496,16 @@ describe("movedSettingsPath", () => {
     expect(movedSettingsPath("/settings/beta", "")).toBe("/settings/labs");
   });
 
-  it("retires the four resource editors without losing their old addresses", () => {
-    for (const path of [
-      "/settings/skills",
-      "/settings/mcp",
-      "/settings/plugins",
-      "/settings/prompts",
-    ] as const) {
+  it("retires the old resource editors without losing their old addresses", () => {
+    for (const path of ["/settings/skills", "/settings/mcp", "/settings/prompts"] as const) {
       expect(movedSettingsPath(path, "")).toBe("/settings/providers");
       expect(SETTINGS_NAV_GROUPS.flatMap((group) => group.paths)).not.toContain(path);
     }
   });
 
   it("leaves current pages alone", () => {
+    expect(movedSettingsPath("/settings/plugins", "")).toBeNull();
+    expect(SETTINGS_NAV_GROUPS.flatMap((group) => group.paths)).toContain("/settings/plugins");
     expect(movedSettingsPath("/settings/general", "time-format")).toBeNull();
     expect(movedSettingsPath("/settings/projects", "project-defaults")).toBeNull();
     expect(movedSettingsPath("/settings/appearance", "theme")).toBeNull();

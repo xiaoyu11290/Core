@@ -42,6 +42,24 @@ const RETAINED_FAILURE = "Environment did not respond before the connection time
 const reconnecting = connectingEnvironment("reconnecting", RETAINED_FAILURE);
 
 describe("home empty state", () => {
+  it("lets an unreadable catalog retry without starting a new pairing over saved credentials", () => {
+    const state = workspaceState({
+      isLoadingConnections: true,
+      hasLoadedShellSnapshot: false,
+      hasConnections: false,
+      hasReadyEnvironment: false,
+    });
+    expect(deriveHomeEmptyState(state, 0).loading).toBe(true);
+    expect(deriveHomeEmptyState(state, 0, true)).toMatchObject({
+      loading: false,
+      showsAddEnvironment: false,
+    });
+    expect(deriveHomeEmptyState({ ...state, isLoadingConnections: false }, 0)).toMatchObject({
+      loading: false,
+      showsAddEnvironment: true,
+    });
+  });
+
   it.each([
     [
       "waits while a saved environment retries after a retained failure",

@@ -118,6 +118,17 @@ describe("threadRouteOpensDraft", () => {
       threadRouteOpensDraft({ connectionState: "reconnecting", detailStatus: "deleted" }),
     ).toBe(true);
     expect(threadRouteOpensDraft({ connectionState: "offline", detailStatus: "empty" })).toBe(true);
+    for (const connectionState of [
+      "available",
+      "offline",
+      "error",
+      "reconnecting",
+      "connected",
+    ] as const) {
+      expect(
+        threadRouteOpensDraft({ connectionState, detailStatus: "empty", keepConversation: true }),
+      ).toBe(false);
+    }
   });
 });
 

@@ -43,21 +43,21 @@ export function mobileReactionTooltip(
 }
 
 const CONNECTION_HEADLINES = [
-  "{0} runs an older T3 Code",
+  "{0} runs an older Core",
   "{0} is not linked to your T3 Connect account",
   "{0}'s tunnel is still being set up",
   "T3 Connect is not turned on for {0}",
   "{0}'s tunnel is offline",
-  "Tunnel works, but T3 Code on {0} did not answer",
-  "T3 Code on {0} sent an unexpected answer",
+  "Tunnel works, but Core on {0} did not answer",
+  "Core on {0} sent an unexpected answer",
   "{0}'s tunnel address did not resolve",
   "Secure connection to {0}'s tunnel failed",
   "{0}'s tunnel refused the connection",
   "{0} did not answer in time",
   "This device can't reach {0}'s tunnel",
   "T3 Connect could not reach {0}'s tunnel",
-  "T3 Code on {0} did not accept this device",
-  "T3 Code on {0} did not answer",
+  "Core on {0} did not accept this device",
+  "Core on {0} did not answer",
 ] as const;
 
 /** Only for the generated diagnosis headline, never a server error or machine name alone. */

@@ -603,14 +603,16 @@ export const readManagedPolicy = Effect.fn("readManagedPolicy")(function* (
 
 export const CORE_DESKTOP_POLICY_SOURCE = "Core desktop";
 
-/** A desktop beta only accepts its authenticated client on loopback. */
+/** Pairing is a capability. DesktopServerExposure still binds loopback until the user opts in. */
 export const readCoreDesktopPolicy = Effect.fn("readCoreDesktopPolicy")(function* (
   platform: NodeJS.Platform,
   knownDrivers: ReadonlyArray<string> = [],
+  { localOnly = false }: { readonly localOnly?: boolean } = {},
 ) {
   const found = yield* readManagedPolicy(platform, knownDrivers);
   const path = found?.source ?? CORE_DESKTOP_POLICY_SOURCE;
-  if (found?.document.limits?.clients && !found.document.limits.clients.includes("desktop")) {
+  const clients = found?.document.limits?.clients;
+  if (clients && !clients.includes("desktop")) {
     return yield* new ManagedPolicyFileError({
       path,
       reason: "The installed policy disables the desktop client.",
@@ -630,7 +632,12 @@ export const readCoreDesktopPolicy = Effect.fn("readCoreDesktopPolicy")(function
       easDeviceHosts: { locked: true, value: [] },
       simlockDeviceHosts: { locked: true, value: [] },
     },
-    limits: { ...found?.document.limits, clients: ["desktop"], connect: false },
+    limits: {
+      ...found?.document.limits,
+      clients:
+        localOnly || (clients && !clients.includes("remote")) ? ["desktop"] : ["desktop", "remote"],
+      connect: false,
+    },
   };
   return { source: path, document };
 });

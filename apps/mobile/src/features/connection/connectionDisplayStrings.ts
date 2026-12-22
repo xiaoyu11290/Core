@@ -56,6 +56,6 @@ export function connectionHostFreezeDisplay(
           [Math.round(stall.loadAverage), stall.cpuCount],
           locale,
         )
-      : formatMobileMessage("T3 Code on {0} was too busy to answer.", [host], locale);
+      : formatMobileMessage("Core on {0} was too busy to answer.", [host], locale);
   return `${title}. ${description}`;
 }

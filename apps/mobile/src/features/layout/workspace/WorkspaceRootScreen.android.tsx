@@ -1,4 +1,5 @@
 import { useAndroidFloatingTabs } from "../../settings/appearance/AppearancePreferencesProvider";
+import { AndroidConversationList } from "./AndroidConversationList";
 import { WorkspaceNoTabs } from "./WorkspaceNoTabs";
 import { useEnabledNavigationTabs } from "./navigation-tabs";
 import { NAVIGATION_TAB_ORDER } from "./navigation-tab-order";
@@ -94,7 +95,13 @@ function WorkspaceRoot() {
                 selected={tab}
                 renderTab={(tab) =>
                   tab === "threads" ? (
-                    <HomeRouteScreen />
+                    layout.usesSplitView ? (
+                      <HomeRouteScreen />
+                    ) : (
+                      <AndroidConversationList>
+                        <HomeRouteScreen />
+                      </AndroidConversationList>
+                    )
                   ) : tab !== "pullRequests" ? (
                     <WorkspacePageFrame width={workspacePageWidth ?? null}>
                       <WorkspaceExtraTab tab={tab} />

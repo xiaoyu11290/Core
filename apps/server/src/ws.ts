@@ -181,6 +181,7 @@ import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
 import * as SecretCheck from "./secrets/SecretCheck.ts";
 import * as AcpRegistrySessions from "./provider/AcpRegistrySessions.ts";
 import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.ts";
+import { SharedPlugins } from "./plugins/SharedPlugins.ts";
 import * as AcpRegistrySupport from "@t3tools/provider-acp-registry/server/AcpRegistrySupport";
 import * as AcpRegistryRuntimeCoordinator from "@t3tools/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
 import * as ProviderMaintenanceRunner from "./provider/providerMaintenanceRunner.ts";
@@ -1522,6 +1523,7 @@ export const layerWsRpc = (
       const providerMaintenanceRunner = yield* ProviderMaintenanceRunner.ProviderMaintenanceRunner;
       const providerAuth = yield* ProviderAuthService.ProviderAuthService;
       const providerAccounts = yield* ProviderAccountService.ProviderAccountService;
+      const sharedPlugins = yield* SharedPlugins;
       const providerInstallation = yield* ProviderInstallation.ProviderInstallation;
       const serverSelfUpdate = yield* ServerSelfUpdate.ServerSelfUpdate;
       const npmRelease = yield* NpmRelease.NpmRelease;
@@ -2643,6 +2645,15 @@ export const layerWsRpc = (
         [WS_METHODS.providerAuthLogout]: (input) => providerAuth.logout(input),
         [WS_METHODS.providerAuthSubscribe]: (input) =>
           providerAuth.subscribe(input, currentSessionId),
+        [WS_METHODS.sharedPluginsList]: () => sharedPlugins.list,
+        [WS_METHODS.sharedPluginsAuthorize]: (input) => sharedPlugins.authorize(input),
+        [WS_METHODS.sharedPluginsConfigure]: (input) => sharedPlugins.configure(input),
+        [WS_METHODS.sharedPluginsSearch]: (input) => sharedPlugins.search(input),
+        [WS_METHODS.sharedPluginsInspect]: ({ id, revision, offset }) =>
+          sharedPlugins.tools(
+            { plugin: id, ...(offset !== undefined ? { offset } : {}) },
+            revision,
+          ),
         [WS_METHODS.providerAccountsSubscribe]: () =>
           Stream.scan(
             providerAccounts.changes,

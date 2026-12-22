@@ -1,3 +1,7 @@
+import { corePhone } from "../core/corePhone";
+import { useState } from "react";
+import { Keyboard } from "react-native";
+import { CoreThreadTools, type CorePanelProps } from "../core/CoreThreadTools";
 import { AppBar } from "../../components/ui/AppBar";
 import type { AppBarAction, AppBarMenu } from "../../components/ui/AppBar.types";
 import {
@@ -13,6 +17,7 @@ import {
 } from "./ThreadGitControls";
 
 export function ThreadHeader(props: {
+  readonly corePanel?: CorePanelProps | undefined;
   readonly title: string;
   readonly subtitle: string;
   readonly gitControls: ThreadGitControlsProps;
@@ -22,6 +27,7 @@ export function ThreadHeader(props: {
   readonly inspectorMode: ThreadInspectorMode | null;
   readonly onOpenFilesInspector: () => void;
 }) {
+  const [open, setOpen] = useState(false);
   const goBack = useWorkspaceBackNavigation();
   const { toggleAuxiliaryPane, startNewTask } = useAdaptiveWorkspaceLayout();
   const { panes } = useWorkspacePaneState();
@@ -43,23 +49,47 @@ export function ThreadHeader(props: {
   const menus = [gitMenu, terminalMenu].filter((menu): menu is AppBarMenu => menu !== null);
 
   return (
-    <AppBar
-      title={props.title}
-      subtitle={props.subtitle}
-      onBackToList={goBack}
-      onCompose={props.draft ? undefined : startNewTask}
-      backInSplitView={
-        props.onReturnToThread
-          ? {
-              accessibilityLabel: "Return to chat",
-              icon: "chevron.left",
-              onPress: props.onReturnToThread,
-            }
-          : undefined
-      }
-      actions={actions}
-      menus={menus}
-      hideBottomBorder
-    />
+    <>
+      <AppBar
+        title={props.title}
+        subtitle={props.subtitle}
+        onBackToList={goBack}
+        showListButton={corePhone}
+        onCompose={props.draft ? undefined : startNewTask}
+        backInSplitView={
+          props.onReturnToThread
+            ? {
+                accessibilityLabel: "Return to chat",
+                icon: "chevron.left",
+                onPress: props.onReturnToThread,
+              }
+            : undefined
+        }
+        actions={
+          props.corePanel
+            ? [
+                {
+                  accessibilityLabel: "打开项目面板",
+                  icon: "ellipsis",
+                  onPress: () => {
+                    Keyboard.dismiss();
+                    setOpen(true);
+                  },
+                },
+              ]
+            : actions
+        }
+        menus={props.corePanel ? [] : menus}
+        hideBottomBorder
+      />
+      {open && props.corePanel ? (
+        <CoreThreadTools
+          key={JSON.stringify([props.corePanel.thread.environmentId, props.corePanel.thread.id])}
+          {...props.corePanel}
+          menus={menus}
+          dismiss={() => setOpen(false)}
+        />
+      ) : null}
+    </>
   );
 }

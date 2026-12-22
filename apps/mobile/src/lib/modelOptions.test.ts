@@ -23,6 +23,31 @@ import {
 } from "./modelOptions";
 
 describe("mobile model options", () => {
+  it("honors desktop account order and excludes unavailable Core agents for new messages", () => {
+    const providers = ["codex", "work", "unavailable"].map((instanceId) => ({
+      instanceId,
+      driver: "codex",
+      installed: true,
+      enabled: true,
+      auth: { status: "authenticated" },
+      ...(instanceId === "unavailable" ? { availability: "unavailable" } : {}),
+      models: [{ slug: "test", name: instanceId, capabilities: null }],
+    }));
+    const config = {
+      providers,
+      settings: {
+        ...DEFAULT_SERVER_SETTINGS,
+        providerInstances: {
+          work: { driver: "codex", enabled: true },
+          unavailable: { driver: "codex", enabled: true },
+        },
+        providerInstanceOrder: ["work", "codex"],
+      },
+    } as unknown as ServerConfig;
+    expect(
+      buildModelOptions(config, null, undefined, null).map((m) => m.selection.instanceId),
+    ).toEqual(["work", "codex"]);
+  });
   it("distinguishes same-name OpenCode models without changing their routing", () => {
     const sources = [
       { id: "anthropic", label: "Anthropic" },

@@ -1,3 +1,4 @@
+import { inAccountOrder } from "../features/core/coreAgents";
 import {
   normalizeProviderAccentColor,
   resolveProviderInstanceDisplayName,
@@ -194,12 +195,12 @@ export function isModelSelectionUnavailable(
   if (isDriverDisallowed(config, driver)) {
     return true;
   }
+  if (provider?.availability === "unavailable") return true;
   return (
     driver === "antigravity" &&
     (!provider ||
       !provider.installed ||
       provider.auth.status === "unauthenticated" ||
-      provider.availability === "unavailable" ||
       !provider.models.some((model) => model.slug === selection.model))
   );
 }
@@ -370,14 +371,17 @@ export function buildModelOptions(
     };
   };
 
-  for (const provider of config?.providers ?? []) {
+  for (const provider of inAccountOrder(
+    config?.providers ?? [],
+    config?.settings?.providerInstanceOrder,
+  )) {
     if (
       !matchesLockedProvider(provider) ||
       isDriverDisallowed(config, provider.driver) ||
       !isProviderEnabledForProject(config, provider, projectId) ||
       !provider.installed ||
       provider.auth.status === "unauthenticated" ||
-      (provider.driver === "antigravity" && provider.availability === "unavailable")
+      provider.availability === "unavailable"
     ) {
       continue;
     }

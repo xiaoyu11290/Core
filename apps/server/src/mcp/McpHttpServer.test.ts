@@ -60,7 +60,10 @@ import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpSessionRegistry from "./McpSessionRegistry.ts";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
 import * as PreviewAutomationBroker from "./PreviewAutomationBroker.ts";
+import { SharedPlugins } from "../plugins/SharedPlugins.ts";
 import { OrchestratorToolkit } from "./toolkits/orchestrator/tools.ts";
+import * as PluginHandlers from "./toolkits/plugins/handlers.ts";
+import { PluginToolkit } from "./toolkits/plugins/tools.ts";
 import { PreviewToolkit } from "./toolkits/preview/tools.ts";
 import { PreviewControlsToolkit } from "./toolkits/previewControls/tools.ts";
 import { ProjectToolkit } from "./toolkits/project/tools.ts";
@@ -1994,9 +1997,29 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
               schedule_task: reads,
             }),
           ),
+          McpHttpServer.toolkitRegistration(PluginToolkit, PluginHandlers.layer),
           McpHttpServer.layerToolSearch,
         ),
       ).pipe(
+        Layer.provide(
+          Layer.mock(SharedPlugins)({
+            listForAgents: Effect.succeed({ plugins: ["notion"], fullAccess: ["notion"] }),
+            searchForAgent: () => Effect.succeed([{ title: "Workspace" }]),
+            tools: () =>
+              Effect.succeed({
+                total: 1,
+                tools: [
+                  {
+                    name: "notion-fetch",
+                    description: "Read a page",
+                    inputSchema: { type: "object", properties: { id: { type: "string" } } },
+                  },
+                ],
+              }),
+            callForAgent: (input, _session, check) =>
+              check(true).pipe(Effect.as({ content: "Page " + String(input.arguments?.id) })),
+          }),
+        ),
         Layer.provide(
           ServerSettings.layerTest({
             projectCoordinators: {
@@ -2007,7 +2030,15 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
             },
           }),
         ),
-        Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
+        Layer.provide(
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            getThreadShell: (id) =>
+              Effect.succeed({
+                ...McpToolAccessTestkit.liveThreadShell(id),
+                providerInstanceId: ProviderInstanceId.make("copilot"),
+              }),
+          }),
+        ),
         Layer.provide(
           Layer.mock(McpSessionRegistry.McpSessionRegistry)({
             resolve: (token) => Effect.succeed(scopes.get(token)),
@@ -2074,19 +2105,46 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
           };
         });
 
+      const pluginTools = ["t3_plugin_call", "t3_plugin_search", "t3_plugin_tools"];
       const workflow = yield* session("flowToken", false);
-      expect(yield* workflow.listed).toEqual(["preview_open"]);
+      expect(yield* workflow.listed).toEqual(["preview_open", ...pluginTools]);
       expect((yield* workflow.call("delegate_task", {})).isError).toBe(true);
       expect((yield* workflow.call("schedule_task", {})).isError).toBe(true);
       expect((yield* workflow.call("preview_open", {})).structuredContent).toEqual({});
       const manager = yield* session("managerToken", true);
-      expect(yield* manager.listed).toEqual(["delegate_task"]);
+      expect(yield* manager.listed).toEqual(["delegate_task", ...pluginTools]);
+      expect((yield* manager.call("t3_plugin_search", {})).structuredContent).toEqual({
+        plugins: ["notion"],
+        fullAccess: ["notion"],
+      });
+      expect(
+        (yield* manager.call("t3_plugin_search", { plugin: "notion", query: "project" }))
+          .structuredContent,
+      ).toEqual({ results: [{ title: "Workspace" }] });
       expect((yield* manager.call("schedule_task", {})).isError).toBe(true);
       expect((yield* manager.call("delegate_task", {})).structuredContent).toEqual({});
       const deferring = yield* session("deferringToken", true);
       const other = yield* session("otherToken", false);
       expect(yield* deferring.listed).toEqual(["delegate_task", "tool_search"]);
-      expect(yield* other.listed).toEqual(["delegate_task", "preview_open", "schedule_task"]);
+      expect(yield* other.listed).toEqual([
+        "delegate_task",
+        "preview_open",
+        "schedule_task",
+        ...pluginTools,
+      ]);
+      for (const client of [manager, other]) {
+        const plugin = { plugin: "notion", tool: "notion-fetch" };
+        expect((yield* client.call("t3_plugin_tools", plugin)).structuredContent).toMatchObject({
+          total: 1,
+          tools: [
+            { name: "notion-fetch", inputSchema: { properties: { id: { type: "string" } } } },
+          ],
+        });
+        expect(
+          (yield* client.call("t3_plugin_call", { ...plugin, arguments: { id: "milestones" } }))
+            .structuredContent,
+        ).toEqual({ content: "Page milestones" });
+      }
       // Unlisted tools stay callable.
       expect((yield* deferring.call("schedule_task", {})).structuredContent).toEqual({});
 
@@ -2094,7 +2152,25 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         (yield* deferring.call("tool_search", { query: "browser" })).structuredContent,
       ).toEqual({ tools: [{ name: "preview_open", description: "Opens a browser preview." }] });
       expect(yield* deferring.listed).toEqual(["delegate_task", "preview_open", "tool_search"]);
-      expect(yield* other.listed).toEqual(["delegate_task", "preview_open", "schedule_task"]);
+      for (const query of ["高德地图", "Gmail", "huggingface"]) {
+        expect((yield* deferring.call("tool_search", { query })).structuredContent).toMatchObject({
+          tools: [{ name: "t3_plugin_search" }],
+        });
+      }
+      for (const query of ["共享插件", "notion"]) {
+        expect((yield* deferring.call("tool_search", { query })).structuredContent).toMatchObject({
+          tools: expect.arrayContaining(
+            pluginTools.map((name) => expect.objectContaining({ name })),
+          ),
+        });
+      }
+      expect(yield* deferring.listed).toEqual(expect.arrayContaining(pluginTools));
+      expect(yield* other.listed).toEqual([
+        "delegate_task",
+        "preview_open",
+        "schedule_task",
+        ...pluginTools,
+      ]);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

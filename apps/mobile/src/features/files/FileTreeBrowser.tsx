@@ -11,6 +11,7 @@ import { RefreshControl } from "../../components/ui/RefreshControl";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { PierreEntryIcon } from "../../components/PierreEntryIcon";
+import { workspaceMediaSymbol } from "./filePath";
 import { cn } from "../../lib/cn";
 import { useContentBottomInset, useContentTopInset } from "../../components/ui/useBarInset";
 import {
@@ -43,6 +44,10 @@ const FileTreeRow = function FileTreeRow(props: {
   readonly onPressFile: (path: string) => void;
 }) {
   const { node, depth } = props.item;
+  const mediaIcon =
+    process.env.EXPO_PUBLIC_CORE_MOBILE === "1" && node.kind === "file"
+      ? workspaceMediaSymbol(node.path)
+      : null;
 
   return (
     <Pressable
@@ -77,7 +82,11 @@ const FileTreeRow = function FileTreeRow(props: {
       ) : (
         <View className="w-3" />
       )}
-      <PierreEntryIcon path={node.path} kind={node.kind} size={17} />
+      {mediaIcon ? (
+        <SymbolView name={mediaIcon} size={19} tintColorClassName="accent-icon" type="monochrome" />
+      ) : (
+        <PierreEntryIcon path={node.path} kind={node.kind} size={17} />
+      )}
       <Text
         localize={false}
         className={cn(
@@ -103,6 +112,7 @@ const FileTreeRow = function FileTreeRow(props: {
 };
 
 export function FileTreeBrowser(props: {
+  readonly embedded?: boolean | undefined;
   readonly revealSelection: (path: string | null) => void;
   readonly expandedPaths: ReadonlySet<string>;
   readonly setExpandedPaths: (
@@ -143,10 +153,14 @@ export function FileTreeBrowser(props: {
       ? pendingSelection.path
       : controlledSelectedPath;
   const tree = cachedFileTree(props.entries);
+  const [folded, setFolded] = useState<{ query: string; paths: ReadonlySet<string> } | null>(null);
+  const collapsedResults = folded?.query === props.searchQuery ? folded.paths : undefined;
+  const searching = props.searchResultPaths != null;
   const visibleNodes = flattenFileTree({
     nodes: tree,
     expanded: expandedPaths,
     searchResultPaths: props.searchResultPaths,
+    collapsedResults,
   });
 
   const { revealSelection } = props;
@@ -178,6 +192,13 @@ export function FileTreeBrowser(props: {
   );
 
   const toggleDirectory = (path: string, expand: boolean) => {
+    if (searching) {
+      const paths = new Set(collapsedResults);
+      if (expand) paths.delete(path);
+      else paths.add(path);
+      setFolded({ query: props.searchQuery, paths });
+      return;
+    }
     if (expand) onLoadDirectory(path, true);
     setExpandedPaths((current) => {
       const next = new Set(current);
@@ -207,7 +228,9 @@ export function FileTreeBrowser(props: {
     <FileTreeRow
       item={item}
       selected={item.node.kind === "file" && item.node.path === selectedPath}
-      expanded={expandedPaths.has(item.node.path)}
+      expanded={
+        searching ? !collapsedResults?.has(item.node.path) : expandedPaths.has(item.node.path)
+      }
       loading={loadingDirectories.has(item.node.path)}
       onPressDirectory={toggleDirectory}
       onPreviewFile={onPreviewFile}
@@ -215,14 +238,20 @@ export function FileTreeBrowser(props: {
     />
   );
 
-  const extraData = { expandedPaths, loadingDirectories, selectedPath };
+  const extraData = {
+    expandedPaths,
+    loadingDirectories,
+    selectedPath,
+    collapsedResults,
+    searching,
+  };
 
   // Keep the list as direct screen content so UIKit can apply header insets.
   return (
     <LegendList
       renderScrollComponent={NativeScrollView}
       nestedScrollEnabled={false}
-      contentInset={{ top: headerInset, bottom: bottomInset }}
+      contentInset={{ top: props.embedded ? 0 : headerInset, bottom: bottomInset }}
       alwaysBounceVertical
       className="flex-1"
       data={visibleNodes}

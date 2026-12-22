@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=5" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; img-src blob: data:; style-src 'self'; base-uri 'none'; form-action 'none'; connect-src data:"
+    />
+    <link rel="stylesheet" href="viewer.css" />
+    <title>Core 文档预览</title>
+  </head>
+  <body>
+    <main aria-live="polite">正在准备预览…</main>
+    <nav hidden>
+      <button aria-label="上一页">‹</button><span></span><button aria-label="下一页">›</button>
+    </nav>
+    <script src="viewer.js"></script>
+  </body>
+</html>

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
+import { coreMobileTheme } from "../features/core/coreAppearance";
 
 import {
   composerContextChipLabel,
@@ -107,9 +108,22 @@ describe("contextChipAccent", () => {
     }
   });
 
-  it("keeps an accent that already reads everywhere", () => {
-    const theme = getMobileThemeVariables("t3-code", "dark");
-    expect(contextChipAccent("#009f6e", theme, theme["--color-md-body"])).toBe("#009f6e");
+  it("keeps a readable accent across dark surfaces and adjusts low contrast chips in Core", () => {
+    const base = getMobileThemeVariables("t3-code", "dark");
+    for (const theme of [
+      base,
+      coreMobileTheme(base, true, true, true),
+      coreMobileTheme(base, true, true, false),
+    ]) {
+      const accent = "#30c591";
+      for (const { surface, text } of chipSurfaces(theme)) {
+        expect(contrastRatio(accent, surface)).toBeGreaterThanOrEqual(5);
+        expect(contextChipAccent(accent, theme, text)).toBe(accent);
+        const original = "#009f6e";
+        const adjusted = contextChipAccent(original, theme, text)!;
+        expect(contrastRatio(adjusted, surface)).toBeGreaterThanOrEqual(5);
+      }
+    }
   });
 });
 

@@ -1,3 +1,6 @@
+import { useAtom } from "@effect/atom-react";
+import { CoreConversationsScreen, CoreBack } from "../../core/CoreWorkspace";
+import { allChatsAtom, corePhone } from "../../core/corePhone";
 import { localizeMobileString } from "../../../i18n/mobileStrings";
 import { WorkspaceNoTabs } from "./WorkspaceNoTabs";
 import { WORKSPACE_TAB_LABELS, useEnabledNavigationTabs } from "./navigation-tabs";
@@ -62,7 +65,7 @@ function WorkspaceRootTitle(props: {
       <WorkspaceConnectionTitle
         brand={
           <CompactBrandTitle
-            accessibilityLabel={`T3 Code, ${localizeMobileString(tabTitle)}`}
+            accessibilityLabel={`${corePhone ? "Core" : "T3 Code"}, ${localizeMobileString(tabTitle)}`}
             fit
           />
         }
@@ -83,6 +86,7 @@ function WorkspaceRootContent() {
   const deviceType = useDeviceType();
   const systemTabBar = useSystemWorkspaceTabBar();
   const compactTabs = useCompactWorkspaceTabs();
+  const [library, setLibrary] = useAtom(allChatsAtom);
   const enabled = useEnabledNavigationTabs();
   const sidebarTabs = useSidebarWorkspaceTabs();
   const sidebarPicker = sidebarTabs === "picker" || (deviceType === "pad" && layout.usesSplitView);
@@ -99,12 +103,32 @@ function WorkspaceRootContent() {
   // Settings is a workspace tab too; its list takes the place of the selected tab's.
   const settingsOpen = workspace.settingsOpen;
   const headerOnly = use(NativeWorkspaceTabActivityContext)?.headerOnly === true;
-  const renderHeaderTitle = () => (
-    <WorkspaceRootTitle
-      columnWidth={width}
-      onOpenEnvironments={() => openSettings(navigation, "SettingsEnvironments")}
-    />
-  );
+  const projectHome = corePhone && !settingsOpen && state.selectedTab === "threads";
+  if (projectHome && !library) {
+    return (
+      <View style={{ flex: 1 }}>
+        <NativeStackScreenOptions
+          optionsVersion="core"
+          options={{
+            headerShown: false,
+            headerSearchBarOptions: undefined,
+            unstable_headerRightItems: () => [],
+            unstable_headerLeftItems: () => [],
+          }}
+        />
+        {headerOnly ? null : <CoreConversationsScreen allChats={() => setLibrary(true)} />}
+      </View>
+    );
+  }
+  const renderHeaderTitle = () =>
+    projectHome ? (
+      <CoreBack onPress={() => setLibrary(false)} />
+    ) : (
+      <WorkspaceRootTitle
+        columnWidth={width}
+        onOpenEnvironments={() => openSettings(navigation, "SettingsEnvironments")}
+      />
+    );
   const tab = state.tabs[settingsOpen ? "settings" : state.selectedTab];
   const bottomClearance =
     layout.variant === "medium" && state.selectedTab === "usage"
@@ -128,6 +152,7 @@ function WorkspaceRootContent() {
         <NativeStackScreenOptions
           optionsVersion={[
             settingsOpen,
+            projectHome,
             state.selectedTab,
             width,
             sidebarNavigation,

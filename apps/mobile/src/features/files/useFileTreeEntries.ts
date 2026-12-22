@@ -1,3 +1,4 @@
+import { scoreSubsequenceMatch } from "@t3tools/shared/searchRanking";
 import { localizeMobileString } from "../../i18n/mobileStrings";
 import { useAtomMount, useAtomSubscribe } from "@effect/atom-react";
 import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
@@ -331,14 +332,20 @@ export function useFileTreeEntries(input: {
       visit([...discoveries.values()]);
     }
     visit((rootData?.entries ?? []).filter((entry) => !entry.path.includes("/")));
-    return {
-      entries: [...merged.values()],
-      reachableDirectories,
-      searchResultPaths:
-        searching && !missingRoot
-          ? new Set((searchData?.entries ?? []).map((entry) => entry.path))
-          : null,
-    };
+    // Some host indexes return every path for a query containing only Chinese characters.
+    const terms = /[㐀-鿿]/u.test(query) ? query.toLowerCase().trim().split(/\s+/u) : [];
+    const searchResultPaths = searching && !missingRoot ? new Set<string>() : null;
+    if (searchResultPaths) {
+      for (const entry of searchData?.entries ?? []) {
+        if (
+          terms.length &&
+          !terms.every((term) => scoreSubsequenceMatch(entry.path.toLowerCase(), term) !== null)
+        )
+          continue;
+        searchResultPaths.add(entry.path);
+      }
+    }
+    return { entries: [...merged.values()], reachableDirectories, searchResultPaths };
   })();
 
   if (rootData) {

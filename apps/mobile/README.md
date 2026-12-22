@@ -1,4 +1,52 @@
-# T3 Code Mobile
+# Core Mobile
+
+## Core 手机个人版
+
+完成配对后，打开 Core 就能接着上次的主对话或独立会话。点左上角切换项目与会话，点右上角查看任务、子对话和文件。手机与 Mac 共用项目和聊天记录，由 Mac 执行任务。个人版安装后可以拔线使用，无需另配模型密钥、启动 Metro 或部署云服务。
+
+### 安装到 iPhone
+
+如果已经生成个人版工程，直接用 Xcode 打开 `apps/mobile/ios/Core.xcworkspace`。用数据线连接并解锁 iPhone，按提示信任电脑、启用[开发者模式](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device)。选择 **Core** 和自己的 iPhone，按 **⌘R**。如遇签名提示，在 Xcode 的 **Signing & Capabilities** 里启用自动签名，选择自己的 Team。免费 [Personal Team](https://developer.apple.com/help/account/basics/about-your-developer-account/) 的描述文件有效期为 7 天，到期后重新运行即可。
+
+首次从源码生成工程需要 Xcode、Node.js、CocoaPods 和仓库依赖。从仓库根目录运行以下命令。已有其他变体的 `apps/mobile/ios` 目录时，请先移到别处保存。
+
+```bash
+cd apps/mobile
+vp run ios:personal
+open ios/Core.xcworkspace
+```
+
+本机只有一张可用的 Apple Development 证书时，脚本会自动选择签名团队。也可以在生成前指定 `T3CODE_IOS_PERSONAL_TEAM_ID` 和唯一的 `T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID`。团队、应用标识和本机 Node 路径只保存在本地生成的工程里。个人版不含远程推送、桌面小组件、共享扩展或在线更新。
+
+### 安装到 Android
+
+将签名后的 `Core-1.3.0-arm64-v8a.apk` 传到 ARM64 手机，在「文件」里打开并按系统提示安装。覆盖安装使用同一签名即可保留已配对的电脑。iPhone 和安卓需要分别生成配对链接。
+
+在 Mac 上从源码构建需要 Node.js、仓库依赖、JDK 17、Android SDK 平台 37.0、Build Tools 37.0.0 和项目指定的 NDK、CMake。设置 `ANDROID_HOME` 后在 `apps/mobile` 运行 `vp run android:personal`。脚本会重新生成个人版 `android` 工程并把 APK 放到「下载」目录。请妥善备份 `~/Library/Application Support/Core-Android` 内的个人签名文件，勿随安装包分发。日后升级需增大 `T3CODE_MOBILE_VERSION_CODE`，更新 `T3CODE_MOBILE_VERSION`。
+
+### 连接电脑
+
+1. 在 Mac 上打开「设置 → 设备共享与访问」，启用网络访问。切换时 Core 会重启，请先处理好正在进行的工作。
+2. 回到同一页面，在「已授权客户端」旁点「创建链接」，先点「只读」，再勾选「操作任务」。这允许手机指挥电脑上的 Agent，执行范围仍取决于项目权限。只看进度时保留「只读」即可。需要直接操作终端、写文件等功能时再单独授权。
+3. 手机端点「连接我的电脑」，扫描二维码或粘贴完整的一次性链接。核对地址后点「连接」。请勿将链接或二维码发给他人。
+   - **局域网**　两台设备接入同一可信网络，扫 Core 的局域网二维码。按提示允许 iPhone 访问本地网络。
+   - **已配置个人中继的 Mac**　复制局域网链接或 12 位配对码，在 Mac 的「外网配对」里生成一次性二维码。手机选择「外网连接」，扫描这张码，核对 HTTPS 地址。只给这条连接授予「查看环境」「操作任务」「读取文件」三项权限。之后可以关闭配对窗口，需要停用时在 Mac 上点「暂停外网」。
+4. 已经连过这台 Mac 时，打开「设置 → 设备共享与访问」，点电脑名称，选「添加连接路径」，再扫另一条路径的新二维码。可以点「编辑」调整优先顺序。当前路径断开后，Core 会尝试其他可用路径，权限以「使用中」的路径为准。要取消授权，在电脑的「已授权客户端」中撤销这台手机。
+5. Mac 需要保持唤醒且 Core 在运行。临时断线时先保留草稿，等恢复连接再发送。需要手动重试时，从左上角打开会话列表，点「立即重连」。
+
+连接失败时，检查链接是否已过期、Mac 是否在线。在局域网内确认两台设备能互访，手机要使用电脑的局域网地址，不能用 `localhost` 或 `127.0.0.1`。跨网络时也可以使用双方都能访问的私有网络。请勿把本地 HTTP 端口直接映射到公网。
+
+### 在手机上接着做
+
+- 在对话里点左上角，点项目名切换项目。这里仅列出主对话和独立会话，可在右上角新建独立会话。
+- 点对话右上角进入「任务」，可以按状态筛选，也可以搜任务名或编号，如 `#2`。点卡片查看进展、参与者和历史版本，标记完成后还能重开。点卡片下方的「继续对话」或展开参与者，下一条追问会跟进这项任务。
+- 「子对话」可以切换执行者，也可回到主对话。「文件」能浏览和搜索项目目录。授予「读取文件」后可预览演示文稿、表格、文档和音视频。大文件需要手动打开，遇到系统不支持的格式可保存后用其他应用查看。
+- 安卓内置 PPTX 翻页、DOCX 正文及图片、XLSX 已保存数值的预览。仅在本机解析，适合快速查看。大于 32 MB、旧版 Office 格式或复杂排版请选「用其他应用打开」。iPhone 使用系统文档预览。
+- 同一个对话可以参与多项任务。从哪项任务进入，普通追问就归到哪项任务，未发草稿也分别保留。直接打开对话时沿用电脑的默认归属。引用回复和审批仍指向原消息。独立对话不会自动变成任务。
+- 「任务」面板顶部的闪电可将快捷指令填入主对话，发送前可以修改。子对话可在同一位置设置或清除默认追问归属。需要确认的操作直接在聊天里处理。
+- 在会话列表的「…」里可以管理连接、搜索所有项目的会话、调整项目分工和模型备注。「项目记忆」默认展示长期决定，交付、验收和返工记录放在「执行记录」。更改电脑配置需要在局域网连接上另授「更改环境设置」权限。
+
+## Upstream development guide
 
 > [!NOTE]
 > To install the released app from the App Store or Google Play, see [Mobile app](../../docs/user/install.md#mobile-app). This guide covers building it from source.

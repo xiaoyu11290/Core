@@ -1,3 +1,4 @@
+import { taskDraftKey } from "./task-draft-key";
 import { managedRuntimeModeDenial } from "../i18n/managedPolicyMessages";
 import { formatMobileMessage } from "../i18n/mobileDisplayStrings";
 import { localizeMobileString } from "../i18n/mobileStrings";
@@ -550,7 +551,10 @@ export async function restoreRejectedQueuedMessage(
 function recoveryDraftKey(queuedMessage: QueuedThreadMessage): string {
   return queuedMessage.creation
     ? restoredNewTaskDraftKey(queuedMessage.messageId)
-    : scopedThreadKey(queuedMessage.environmentId, queuedMessage.threadId);
+    : taskDraftKey(
+        scopedThreadKey(queuedMessage.environmentId, queuedMessage.threadId),
+        queuedMessage.projectTaskThreadId,
+      );
 }
 
 function stampRecoveryDraftProject(queuedMessage: QueuedThreadMessage, draftKey: string): void {
@@ -1013,6 +1017,9 @@ export function createThreadOutboxDelivery(): {
         interactionMode: sendSettings.interactionMode,
         createdAt: queuedMessage.createdAt,
         dispatchMode: queuedMessage.dispatchMode ?? "start",
+        ...(queuedMessage.projectTaskThreadId
+          ? { projectTaskThreadId: queuedMessage.projectTaskThreadId }
+          : {}),
         ...(queuedMessage.freshContext ? { freshContext: true } : {}),
         resendAfterSocketLoss: false,
       },

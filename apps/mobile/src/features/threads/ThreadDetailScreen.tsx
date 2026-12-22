@@ -1,3 +1,4 @@
+import { taskDraftKey } from "../../state/task-draft-key";
 import { mobileChildThreadInputsTitle } from "../../i18n/threadDisplayMessages";
 import { formatMobileMessage } from "../../i18n/mobileDisplayStrings";
 import { localizeMobileString, MOBILE_LOCALE } from "../../i18n/mobileStrings";
@@ -216,6 +217,10 @@ import { ThreadSideChatsRow } from "./ThreadSideChatsRow";
 import type { ThreadContentPresentation } from "./threadContentPresentation";
 import { resolveThreadFeedSubmissionAnchor } from "./thread-feed-scroll-position";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
+import { corePhone } from "../core/corePhone";
+import { conversationRoot } from "../core/coreWorkspaceModel";
+import { CoreDispatch } from "../core/CoreDispatch";
+import { isProjectWorker, coreTaskRole } from "@t3tools/contracts";
 import { useGlobalVoiceInput } from "../voice-input/VoiceInputProvider";
 import type { OrchestrationV2ProviderSession } from "@t3tools/contracts";
 import type { CompanionRun } from "@t3tools/client-runtime/composer-companions";
@@ -521,6 +526,17 @@ function ThreadDetailBody(
   const defaultComposerEditorRef = useRef<ComposerEditorHandle>(null);
   const composerEditorRef = props.draftMode?.editorRef ?? defaultComposerEditorRef;
   const isProviderSubagent = isProviderNativeSubagentThread(props.selectedThread.source);
+  const coreRoot =
+    corePhone && !props.draftMode && props.serverConfig?.environment.capabilities.coreProjectTasks
+      ? conversationRoot(props.selectedThread, props.serverConfig)
+      : undefined;
+  const projectRole =
+    coreRoot && props.selectedThread.id === coreRoot
+      ? "main"
+      : isProjectWorker(coreRoot, props.selectedThread) ||
+          coreTaskRole(coreRoot, props.selectedThread)
+        ? "worker"
+        : undefined;
   const editingRunId = props.queuedRunEdit?.runId ?? null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focuses the composer editor on the next animation frame when a queued run edit starts
   useEffect(() => {
@@ -1370,6 +1386,15 @@ function ThreadDetailBody(
 
   const handleEditPendingMessage = async (message: QueuedThreadMessage) => {
     if (pendingMessageEditBlocked) return;
+    if (props.composerDraftKey !== taskDraftKey(selectedThreadKey, message.projectTaskThreadId)) {
+      Dialog.alertWithLiteralMessage(
+        "请在原对话中编辑",
+        message.projectTaskThreadId
+          ? "请从原任务进入这个对话，再编辑这条消息。"
+          : "请从对话列表直接打开这个对话，再编辑这条消息。",
+      );
+      return;
+    }
     const scope = threadScope.current.signal;
     const edited = await settlePromise(() => editPendingThreadMessage(message));
     if (AsyncResult.isFailure(edited)) {
@@ -1509,6 +1534,8 @@ function ThreadDetailBody(
                   }
                   contentPresentation={props.contentPresentation}
                   threadTitle={props.selectedThread.title}
+                  coreMain={projectRole === "main"}
+                  coreWorker={projectRole === "worker"}
                   latestRun={props.activityRun}
                   activeWorkStartedAt={props.activeWorkStartedAt}
                   runlessWorkActive={props.runlessWorkActive ?? false}
@@ -1662,6 +1689,11 @@ function ThreadDetailBody(
                     keyboardShouldPersistTaps="handled"
                     nestedScrollEnabled
                   >
+                    {coreRoot &&
+                    props.canOperateThread &&
+                    props.connectionStateLabel === "connected" ? (
+                      <CoreDispatch environmentId={props.environmentId} threadId={coreRoot} />
+                    ) : null}
                     {props.queuedRunEdit !== null ? (
                       <Animated.View
                         className="shrink-0"

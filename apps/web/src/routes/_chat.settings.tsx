@@ -138,7 +138,7 @@ function SettingsContentLayout({ pathname }: { pathname: string }) {
     1,
     translateWebSource(locale, "Settings content"),
   );
-  const { search, environment } = useSettingsScope();
+  const { search, environment, scope } = useSettingsScope();
   const contentScopeKey =
     pathname === "/settings/diagnostics" || pathname === "/settings/providers"
       ? environment?.environmentId
@@ -170,18 +170,20 @@ function SettingsContentLayout({ pathname }: { pathname: string }) {
         {...contentArea}
         className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background md:border-s md:border-border/55"
       >
-        <header className="settings-page-frame relative shrink-0 pt-2 max-md:mt-(--settings-native-inset) md:pt-10 lg:pt-14 2xl:pt-17">
-          <div className="flex min-h-10 flex-wrap items-center justify-between gap-x-3 gap-y-1 [-webkit-app-region:drag] [&_button]:[-webkit-app-region:no-drag]">
-            <SettingsPageHeading pathname={pathname} />
-            {pathname === "/settings/maintenance" ? (
-              <RestoreDeviceDefaultsButton
-                onRestored={() => setRestoreSignal((value) => value + 1)}
-              />
-            ) : null}
-          </div>
-          <SettingsScopeSentence />
-          <SettingsSectionTabs pathname={pathname} />
-        </header>
+        {(pathname !== "/settings/plugins" || scope.kind !== "environment" || !environment) && (
+          <header className="settings-page-frame relative shrink-0 pt-2 max-md:mt-(--settings-native-inset) md:pt-10 lg:pt-14 2xl:pt-17">
+            <div className="flex min-h-10 flex-wrap items-center justify-between gap-x-3 gap-y-1 [-webkit-app-region:drag] [&_button]:[-webkit-app-region:no-drag]">
+              <SettingsPageHeading pathname={pathname} />
+              {pathname === "/settings/maintenance" ? (
+                <RestoreDeviceDefaultsButton
+                  onRestored={() => setRestoreSignal((value) => value + 1)}
+                />
+              ) : null}
+            </div>
+            <SettingsScopeSentence />
+            <SettingsSectionTabs pathname={pathname} />
+          </header>
+        )}
         <div
           ref={contentFrame}
           key={`${contentScopeKey}:${restoreSignal}`}
@@ -203,16 +205,16 @@ function SettingsRouteLayout() {
   const pathname = useMatches({ select: (matches) => matches.at(-1)?.pathname ?? "/settings" });
   const { view } = useSearch({ strict: false });
   const viewingMemoryFiles = pathname === "/settings/memory" && view === "documents";
-  const environmentWide = viewingMemoryFiles || pathname === "/settings/providers";
+  const environmentWide =
+    viewingMemoryFiles || pathname === "/settings/providers" || pathname === "/settings/plugins";
   return (
     <SettingsScopeProvider
       search={rawSearch}
       environmentWide={environmentWide}
       singleEnvironment={
-        viewingMemoryFiles ||
+        environmentWide ||
         pathname === "/settings/core" ||
         pathname === "/settings/models" ||
-        pathname === "/settings/providers" ||
         pathname === "/settings/secrets"
       }
       deviceOnly={SETTINGS_DEVICE_ONLY_PATHS.has(pathname)}

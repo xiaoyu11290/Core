@@ -9,6 +9,7 @@ import {
 } from "react";
 import {
   BellIcon,
+  PuzzleIcon,
   ImportIcon,
   BoxesIcon,
   ArchiveIcon,
@@ -99,6 +100,7 @@ const SETTINGS_SECTION_ICONS: Readonly<
   "/settings/attention": BellIcon,
   "/settings/import": ImportIcon,
   "/settings/models": BoxesIcon,
+  "/settings/plugins": PuzzleIcon,
   "/settings/memory": BookOpenIcon,
   "/settings/core": WorkflowIcon,
   "/settings/general": Settings2Icon,

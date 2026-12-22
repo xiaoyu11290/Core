@@ -1,3 +1,4 @@
+import { isTaskDraftForThread } from "./task-draft-key";
 import { localizeMobileString } from "../i18n/mobileStrings";
 import type {
   ChatAttachment,
@@ -55,7 +56,8 @@ export function activeComposerDraftKey(
   requestedKey: string,
   edit: QueuedRunEdit | null,
 ): string {
-  if (requestedKey === threadKey) return threadKey;
+  if (requestedKey === threadKey || isTaskDraftForThread(threadKey, requestedKey))
+    return requestedKey;
   return edit !== null && queuedEditDraftKey(threadKey, edit.runId) === requestedKey
     ? requestedKey
     : threadKey;

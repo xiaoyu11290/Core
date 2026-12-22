@@ -16,6 +16,9 @@ export const CORE_DIRECTOR_TOOLS = [
   "task_cancel",
   "t3_thread_interrupt",
   "t3_project_memory",
+  "t3_plugin_search",
+  "t3_plugin_tools",
+  "t3_plugin_call",
   "send_to_user",
   "html_render",
 ] as const;
@@ -32,6 +35,9 @@ export const CORE_MANAGER_TOOLS = [
   "t3_thread_read",
   "t3_pending_request",
   "t3_project_memory",
+  "t3_plugin_search",
+  "t3_plugin_tools",
+  "t3_plugin_call",
   "html_render",
 ] as const;
 

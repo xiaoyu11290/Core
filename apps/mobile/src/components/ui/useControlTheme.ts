@@ -1,9 +1,16 @@
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
 
 export function useControlTheme() {
-  const { themeId, themeAppearance, themeVariables, systemColorsActive, appearance } =
-    useAppearancePreferences();
+  const {
+    useSakugaStyle,
+    themeId,
+    themeAppearance,
+    themeVariables,
+    systemColorsActive,
+    appearance,
+  } = useAppearancePreferences();
   return {
+    styled: useSakugaStyle,
     themeId,
     colorScheme: themeAppearance,
     colors: themeVariables,

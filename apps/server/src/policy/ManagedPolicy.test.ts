@@ -1,7 +1,9 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 
 import {
@@ -67,6 +69,38 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
       assert.equal(ManagedPolicy.deniedBy(policy, "webhookTasks"), "Example Corp");
       assert.isUndefined(ManagedPolicy.deniedBy(policy, "telemetry"));
     }),
+  );
+
+  it.effect(
+    "reports desktop pairing capability while preserving explicit local-only launches",
+    () =>
+      Effect.gen(function* () {
+        const startup = (env: Record<string, string>) =>
+          Effect.service(ManagedPolicy.ManagedPolicy).pipe(
+            Effect.provide(
+              ManagedPolicy.layer.pipe(
+                Layer.provide(
+                  Layer.mergeAll(
+                    ConfigProvider.layer(ConfigProvider.fromEnv({ env })),
+                    FileSystem.layerNoop({ exists: () => Effect.succeed(false) }),
+                    Layer.succeed(HostProcess.Platform, "linux"),
+                  ),
+                ),
+              ),
+            ),
+          );
+        const personal = yield* startup({ CORE_DESKTOP_POLICY: "personal" });
+        assert.deepEqual(personal.summary?.limits, {
+          clients: ["desktop", "remote"],
+          connect: false,
+        });
+        const local = yield* startup({
+          CORE_DESKTOP_LOCAL_ONLY: "1",
+          CORE_DESKTOP_POLICY: "personal",
+        });
+        assert.deepEqual(local.summary?.limits?.clients, ["desktop"]);
+        assert.isUndefined((yield* startup({})).summary);
+      }),
   );
 
   it.effect("refuses files it cannot fully enforce", () =>

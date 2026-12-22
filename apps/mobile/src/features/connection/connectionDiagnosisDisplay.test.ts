@@ -146,9 +146,9 @@ describe("connectionDiagnosisDisplay", () => {
       headline: "Settings",
       hops: [
         { hop: "device", label: "Settings", result: "failed" },
-        { hop: "server", label: `T3 Code on ${HOST}`, result: "unchecked" },
+        { hop: "server", label: `Core on ${HOST}`, result: "unchecked" },
       ],
-      steps: ["Settings", "Future recovery step", `Open or restart T3 Code on ${HOST}.`],
+      steps: ["Settings", "Future recovery step", `Open or restart Core on ${HOST}.`],
       facts: [
         ["Settings", "Settings"],
         ["Error", "Settings"],
@@ -159,11 +159,11 @@ describe("connectionDiagnosisDisplay", () => {
     const display = connectionDiagnosisDisplay(diagnosis, HOST, "zh-CN");
     expect(display.headline).toBe("Settings");
     expect(display.hops[0]!.label).toBe("Settings");
-    expect(display.hops[1]!.label).toBe(`${HOST} 上的 T3 Code`);
+    expect(display.hops[1]!.label).toBe(`${HOST} 上的 Core`);
     expect(display.steps).toEqual([
       "Settings",
       "Future recovery step",
-      `请打开或重启 ${HOST} 上的 T3 Code。`,
+      `请打开或重启 ${HOST} 上的 Core。`,
     ]);
     expect(display.facts).toEqual([
       ["Settings", "Settings"],

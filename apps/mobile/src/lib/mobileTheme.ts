@@ -44,12 +44,15 @@ export function normalizeMobileThemeMode(value: unknown): MobileThemeMode {
   return value === "light" || value === "dark" || value === "system" ? value : "system";
 }
 
-export function resolveMobileThemeIds(preferences: {
-  readonly themeId?: unknown;
-  readonly lightThemeId?: unknown;
-  readonly darkThemeId?: unknown;
-}): MobileThemeIds {
-  const legacyThemeId = normalizeMobileThemeId(preferences.themeId);
+export function resolveMobileThemeIds(
+  preferences: {
+    readonly themeId?: unknown;
+    readonly lightThemeId?: unknown;
+    readonly darkThemeId?: unknown;
+  },
+  initialTheme: MobileThemeId = DEFAULT_MOBILE_THEME_ID,
+): MobileThemeIds {
+  const legacyThemeId = normalizeMobileThemeId(preferences.themeId ?? initialTheme);
   return {
     light:
       preferences.lightThemeId === undefined
@@ -496,7 +499,7 @@ export function getMobileThemeVariables(
         : undefined,
   );
 
-  if (themeId === DEFAULT_MOBILE_THEME_ID && appearance === "dark") {
+  if (colors === T3_CODE_DARK_THEME_COLORS) {
     baseVariables["--color-user-bubble-skill-foreground"] = themeColorToNativeColor(colors.accent);
     baseVariables["--color-md-link"] = themeColorToNativeColor(colors.accent);
     baseVariables["--color-md-code-text"] = themeColorToNativeColor(colors.accent);

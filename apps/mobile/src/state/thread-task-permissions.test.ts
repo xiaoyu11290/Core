@@ -40,6 +40,7 @@ const state = vi.hoisted(() => ({
   editQueuedRun: vi.fn(),
   grantedEnvironments: new Set<string>(),
   connectionState: "connected",
+  taskDrafts: new Map<string, string>(),
   draft: {
     text: "Keep my draft",
     attachments: [] as DraftComposerImageAttachment[],
@@ -180,13 +181,17 @@ vi.mock("./use-composer-drafts", async () => {
   return {
     composerDraftsAtom: Atom.make<Record<string, ComposerDraft>>({}),
     composerContextImportsAtom: Atom.make({}),
-    getComposerDraftSnapshot: () => state.draft,
+    getComposerDraftSnapshot: (key: string) =>
+      state.taskDrafts.has(key)
+        ? { text: state.taskDrafts.get(key), attachments: [] }
+        : state.draft,
     isFreshSessionPending: () => state.freshPending,
     setFreshSessionPending: state.setFreshPending,
     clearComposerDraftContent: state.clearDraft,
     clearComposerDraft: state.clearDraft,
-    setComposerDraftText: (_key: string, text: string) => {
-      state.draft.text = text;
+    setComposerDraftText: (key: string, text: string) => {
+      if (key === "secondary:thread") state.draft.text = text;
+      else state.taskDrafts.set(key, text);
     },
     updateComposerDraftSettings: state.updateSettings,
     ensureComposerDraftsLoaded: () => {},
@@ -291,6 +296,7 @@ const literalImage: DraftComposerImageAttachment = {
 };
 
 beforeEach(() => {
+  state.taskDrafts.clear();
   state.locale = "en";
   state.edit = null;
   state.thread.lineage.sideChat = false;
@@ -728,6 +734,29 @@ describe("mobile task permissions", () => {
     expect(state.clearDraft).not.toHaveBeenCalled();
     composer.onChangeDraftMessage("Edited locally");
     expect(state.draft.text).toBe("Edited locally");
+  });
+
+  it("separates unsent follow-ups when two tasks share a thread and only clears the sent draft", async () => {
+    state.grantedEnvironments.add("secondary");
+    const first = ThreadId.make("project-task:v2:first");
+    const second = ThreadId.make("project-task:v2:second");
+    const one = useThreadComposerState({ ...NO_SIDE_CHATS, projectTaskThreadId: first });
+    one.onChangeDraftMessage("First follow-up");
+    const two = useThreadComposerState({ ...NO_SIDE_CHATS, projectTaskThreadId: second });
+    two.onChangeDraftMessage("Second follow-up");
+    expect(one.composerDraftKey).not.toBe(two.composerDraftKey);
+    expect(state.draft.text).toBe("Keep my draft");
+    expect(await one.onSendMessage()).toBe("message");
+    expect(state.enqueue).toHaveBeenLastCalledWith(
+      expect.objectContaining({ text: "First follow-up", projectTaskThreadId: first }),
+    );
+    expect(state.clearDraft).toHaveBeenCalledExactlyOnceWith(one.composerDraftKey, {
+      deferAttachmentCleanup: true,
+    });
+    expect(await two.onSendMessage()).toBe("message");
+    expect(state.enqueue).toHaveBeenLastCalledWith(
+      expect.objectContaining({ text: "Second follow-up", projectTaskThreadId: second }),
+    );
   });
 
   it("keeps an armed fresh session for the message after an approval redirect", async () => {

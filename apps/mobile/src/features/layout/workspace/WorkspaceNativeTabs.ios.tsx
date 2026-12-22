@@ -1,3 +1,4 @@
+import { localizeMobileString } from "../../../i18n/mobileStrings";
 import {
   WORKSPACE_TAB_LABELS,
   NAVIGATION_TAB_ICONS,
@@ -36,6 +37,7 @@ import {
 import { useControlTheme } from "../../../components/ui/useControlTheme";
 import { useDeviceType } from "../../../native/native-layout-metrics";
 import { WorkspaceSidebarTabs } from "./WorkspaceSidebarTabs";
+import { corePhone } from "../../core/corePhone";
 import { useAdaptiveWorkspaceLayout, useWorkspacePaneState } from "../AdaptiveWorkspaceLayout";
 import { useSelectWorkspaceTab } from "./useSelectWorkspaceTab";
 
@@ -231,7 +233,9 @@ export function WorkspaceNativeTabs(props: {
                 key={slot}
                 screenKey={slot}
                 title=""
-                tabBarItemAccessibilityLabel={settings ? "Settings" : WORKSPACE_TAB_LABELS[tab]}
+                tabBarItemAccessibilityLabel={localizeMobileString(
+                  settings ? "Settings" : WORKSPACE_TAB_LABELS[tab],
+                )}
                 ios={{
                   prewarmRequest: prewarmRequests.get(slot) ?? 0,
                   contentReady: mountedSlots.has(slot),
@@ -298,9 +302,12 @@ export function WorkspaceSidebarTabsFooter() {
   return (
     <WorkspaceSidebarTabs
       compact={compact}
-      reserveComposeSpace={compact}
+      reserveComposeSpace={compact && !corePhone}
       onNewTask={
-        compact && !workspace.settingsOpen && workspace.state.selectedTab === "threads"
+        compact &&
+        !corePhone &&
+        !workspace.settingsOpen &&
+        workspace.state.selectedTab === "threads"
           ? startNewTask
           : undefined
       }

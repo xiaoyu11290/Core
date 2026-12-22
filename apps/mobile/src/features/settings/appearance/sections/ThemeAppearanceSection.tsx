@@ -1,3 +1,5 @@
+import { corePhone } from "../../../core/corePhone";
+import { sakuga } from "../../../core/coreAppearance";
 import { formatMobileMessage } from "../../../../i18n/mobileDisplayStrings";
 import { localizeMobileString } from "../../../../i18n/mobileStrings";
 import { memo, useId } from "react";
@@ -40,12 +42,18 @@ const PreviewOrb = memo(function PreviewOrb(props: {
   const idPrefix = useId().replaceAll(":", "");
   const accentGradientId = `${idPrefix}-accent-glow`;
   const actionGradientId = `${idPrefix}-action-glow`;
-  const { systemColorPalettes } = useAppearancePreferences();
+  const { systemColorPalettes, useSakugaStyle } = useAppearancePreferences();
   const palette = systemColorPalettes?.[props.appearance];
   const colors =
-    props.themeId === "material-you" && palette
-      ? { canvas: palette.surface, accent: palette.primary, messageAction: palette.tertiary }
-      : getMobileThemePreviewColors(props.themeId, props.appearance);
+    corePhone && props.themeId === "core-forest"
+      ? {
+          canvas: props.appearance === "dark" ? "#171717" : "#ffffff",
+          accent: useSakugaStyle ? sakuga(props.appearance === "dark").violet : "#a6a6a6",
+          messageAction: props.appearance === "dark" ? "#f7f7f7" : "#161616",
+        }
+      : props.themeId === "material-you" && palette
+        ? { canvas: palette.surface, accent: palette.primary, messageAction: palette.tertiary }
+        : getMobileThemePreviewColors(props.themeId, props.appearance);
   const spec = THEME_PREVIEW_RENDER_SPECS[props.appearance];
   const accentRadius = Math.hypot(
     Math.max(spec.accent.center[0], 1 - spec.accent.center[0]),
@@ -293,6 +301,23 @@ function SectionLabel({ children }: { readonly children: string }) {
   return <Text className="px-2 text-sm font-t3-medium text-foreground-muted">{children}</Text>;
 }
 
+const personalThemes: Record<MobileThemeId, string> = {
+  "core-forest": "Core",
+  "core-parchment": "羊皮纸",
+  "t3-code": "雾紫",
+  "t3-chat": "蔷薇",
+  grove: "森林",
+  ocean: "海洋",
+  ember: "余烬",
+  iris: "鸢尾",
+  "material-you": "系统配色",
+};
+const themeOptions = corePhone
+  ? MOBILE_THEME_OPTIONS.map((theme) => ({ ...theme, label: personalThemes[theme.id] })).sort(
+      (a, b) => Number(b.id === "core-forest") - Number(a.id === "core-forest"),
+    )
+  : MOBILE_THEME_OPTIONS;
+
 export function ThemeAppearanceSection() {
   const {
     isReady,
@@ -326,20 +351,20 @@ export function ThemeAppearanceSection() {
       <View className="gap-3">
         <SectionLabel>Themes</SectionLabel>
         <View className="flex-row flex-wrap gap-3">
-          {MOBILE_THEME_OPTIONS.filter(
-            (theme) => theme.id !== "material-you" || systemColorsAvailable,
-          ).map((theme) => (
-            <ThemeCard
-              disabled={!isReady}
-              key={theme.id}
-              label={theme.label}
-              darkSelected={theme.id === themeIds.dark}
-              lightSelected={theme.id === themeIds.light}
-              onSelect={(appearance) => setThemeIdForAppearance(appearance, theme.id)}
-              onSelectBoth={() => setThemeIdForBothAppearances(theme.id)}
-              themeId={theme.id}
-            />
-          ))}
+          {themeOptions
+            .filter((theme) => theme.id !== "material-you" || systemColorsAvailable)
+            .map((theme) => (
+              <ThemeCard
+                disabled={!isReady}
+                key={theme.id}
+                label={theme.label}
+                darkSelected={theme.id === themeIds.dark}
+                lightSelected={theme.id === themeIds.light}
+                onSelect={(appearance) => setThemeIdForAppearance(appearance, theme.id)}
+                onSelectBoth={() => setThemeIdForBothAppearances(theme.id)}
+                themeId={theme.id}
+              />
+            ))}
         </View>
       </View>
     </View>

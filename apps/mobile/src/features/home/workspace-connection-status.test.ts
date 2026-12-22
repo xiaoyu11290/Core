@@ -77,5 +77,19 @@ describe("workspace connection status", () => {
       label: "Syncing threads...",
       showsProgress: true,
     });
+    const reconnecting = { ...state, hasReadyEnvironment: false };
+    expect(workspaceConnectionStatusPresentation(reconnecting, "zh-CN")?.label).toBe(
+      "正在重新连接 Sleeping laptop",
+    );
+    expect(
+      workspaceConnectionStatusPresentation(
+        {
+          ...reconnecting,
+          connectingEnvironments: [],
+          connectionError: "The environment credential is invalid.",
+        },
+        "zh-CN",
+      )?.label,
+    ).toBe("授权已失效，请重新配对");
   });
 });
