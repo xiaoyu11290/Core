@@ -69,7 +69,7 @@ async function openWorkspace() {
     workerOf: main.id,
     title: "Review experiment results",
   };
-  const second = { ...threadWithHistory("project-plan", 1), title: "Plan next experiment" };
+  const second = { ...threadWithHistory("project-plan", 1), title: "Plan next run" };
   const activeThread = threadWithHistory("running-analysis", 0);
   const running = {
     ...activeThread,
@@ -237,27 +237,35 @@ it("opens the main chat without a dashboard and keeps linked discussions and the
   }
   await vi.waitFor(() => expect(ring.getAnimations()[0]?.playState).toBe("running"));
 
-  const idle = left.getByRole("button", { name: /^Plan next experiment,/ });
+  const idle = left.getByRole("button", { name: new RegExp(`^${second.title},`) });
   const idleTitle = idle.getByText(second.title, { exact: true }).element();
-  const idleActions = idle.getByRole("button", { name: "Thread actions for Plan next experiment" });
-  const target = idleActions.element() as HTMLButtonElement;
-  const titleWidth = () => idleTitle.getBoundingClientRect().width;
-  const initialWidth = titleWidth();
+  const archive = idle.getByRole("button", { name: "Archive thread", exact: true }).element();
+  const more = idle.getByRole("button", { name: `Thread actions for ${second.title}` }).element();
+  const layout = () => {
+    const row = idle.element().getBoundingClientRect();
+    return [idleTitle, archive, more].map((element) => {
+      const rect = element.getBoundingClientRect();
+      return [rect.left - row.left, rect.top - row.top, rect.width, rect.height];
+    });
+  };
+  const initial = layout();
   expect(getComputedStyle(idleTitle).maskImage).toBe("none");
   expect(idleTitle.scrollWidth).toBeLessThanOrEqual(idleTitle.clientWidth);
-  expect(target.parentElement!.getBoundingClientRect().width).toBeCloseTo(
-    target.getBoundingClientRect().width,
-    1,
-  );
+  const archiveBox = archive.getBoundingClientRect();
+  const moreBox = more.getBoundingClientRect();
+  expect(archiveBox.width).toBe(24);
+  expect(moreBox.width).toBe(24);
+  expect(more.parentElement!.getBoundingClientRect().width).toBe(48);
+  expect(archiveBox.right).toBeCloseTo(moreBox.left, 1);
+  expect(archiveBox.left - idleTitle.getBoundingClientRect().right).toBeGreaterThanOrEqual(7);
   await idle.hover();
-  expect(titleWidth()).toBeCloseTo(initialWidth, 1);
+  expect(layout()).toEqual(initial);
   (idle.element() as HTMLElement).focus();
-  await userEvent.keyboard("{Tab}");
-  expect(document.activeElement).toBe(target);
-  expect(titleWidth()).toBeCloseTo(initialWidth, 1);
-  expect(
-    target.getBoundingClientRect().left - idleTitle.getBoundingClientRect().right,
-  ).toBeGreaterThanOrEqual(7);
+  for (const button of [archive, more]) {
+    await userEvent.keyboard("{Tab}");
+    expect(document.activeElement).toBe(button);
+    expect(layout()).toEqual(initial);
+  }
   const longRow = left.getByRole("button", { name: new RegExp(`^${running.title},`) });
   const longTitle = longRow.getByText(running.title, { exact: true }).element();
   expect(longTitle.scrollWidth).toBeGreaterThan(longTitle.clientWidth);
