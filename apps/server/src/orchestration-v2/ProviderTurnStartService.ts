@@ -17,7 +17,10 @@ import {
   type ProjectMemoryReceipt,
 } from "./projectCoordinator.ts";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
-import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
+import {
+  projectComposerContextForProvider,
+  replaceComposerContextReferences,
+} from "@t3tools/shared/composerContextReferences";
 import {
   CommandId,
   ProviderSessionId,
@@ -1277,18 +1280,22 @@ export const layer: Layer.Layer<
             ]
               .filter(Boolean)
               .join("\n\n");
-      const requestText = projectComposerContextForProvider({
-        text:
-          managedText !== undefined &&
-          (currentGoalControl || !isCoreSlashCommand(providerMessage.text))
-            ? managedText
-            : goalDriver ||
-                (providerMessage.createdBy !== "user" && !projectReport) ||
-                (isCoreSlashCommand(providerMessage.text) && !currentGoalControl)
-              ? providerMessage.text
-              : portableGoalText(),
-        records: providerMessage.context?.records ?? [],
-      });
+      // The task service checks every todo excerpt against the unexpanded composer line.
+      const registeringTodo = coreProjectMain && isCoreTodoOnly(providerMessage.text);
+      const requestText = registeringTodo
+        ? providerMessage.text
+        : projectComposerContextForProvider({
+            text:
+              managedText !== undefined &&
+              (currentGoalControl || !isCoreSlashCommand(providerMessage.text))
+                ? managedText
+                : goalDriver ||
+                    (providerMessage.createdBy !== "user" && !projectReport) ||
+                    (isCoreSlashCommand(providerMessage.text) && !currentGoalControl)
+                  ? providerMessage.text
+                  : portableGoalText(),
+            records: providerMessage.context?.records ?? [],
+          });
       const lineage = projection.thread.lineage;
       const forkParent =
         coordinator?.enabled &&
@@ -1306,7 +1313,14 @@ export const layer: Layer.Layer<
         (workerBranch ||
           projectTaskRole !== undefined ||
           isProjectWorker(rootId, projection.thread));
-      const registeringTodo = coreProjectMain && isCoreTodoOnly(requestText);
+      const userRequest =
+        (coreProjectMain || projectWorker) &&
+        providerMessage.createdBy === "user" &&
+        !currentGoalControl;
+      // Preserve filenames for recall without using linked transcripts or past goals as search terms.
+      const recallQuery = userRequest
+        ? replaceComposerContextReferences(providerMessage.text, ({ label }) => label)
+        : requestText;
       const showIndex =
         !registeringTodo &&
         !!rootId &&
@@ -1453,8 +1467,16 @@ export const layer: Layer.Layer<
           if (rows.length) workerNotes[instanceId] = Object.fromEntries(rows);
         }
       }
+      // A model name in a linked transcript or a past goal isn't a new assignment.
       const directory = showsWorkerNotes
-        ? workerNoteDirectory(undefined, workerNotes, requestText, canSearchNotes)
+        ? workerNoteDirectory(
+            undefined,
+            workerNotes,
+            userRequest
+              ? replaceComposerContextReferences(providerMessage.text, () => " ")
+              : requestText,
+            canSearchNotes,
+          )
         : undefined;
       // Changing relevance can reorder the same rows in a native session that already has them.
       const directoryContent = directory?.split("\n").toSorted().join("\n");
@@ -1472,7 +1494,7 @@ export const layer: Layer.Layer<
           ? prepareProjectIndex(
               coordinator,
               memory,
-              requestText,
+              recallQuery,
               acceptedBrief(key)?.memory,
               reusableChildThreads,
               routing?.referencedTaskIds,
@@ -1485,7 +1507,7 @@ export const layer: Layer.Layer<
           ? projectWorkerRoster(
               coordinator,
               memory,
-              requestText,
+              recallQuery,
               reusableChildThreads,
               initialIndex?.referencedReports,
               routing?.referencedTaskIds,

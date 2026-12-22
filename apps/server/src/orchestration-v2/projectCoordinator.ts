@@ -287,12 +287,7 @@ export function workerNoteDirectory(
   canSearch = false,
 ) {
   if (!Object.keys(project ?? {}).length && !Object.keys(shared ?? {}).length) return "";
-  const {
-    positive: needle,
-    prose,
-    topics,
-    actionPattern,
-  } = coreRoutingRequest(request.slice(0, 4096).toLowerCase());
+  const { positive: needle, prose, topics, actionPattern } = coreRoutingRequest(request);
   const terms = new Set<string>();
   for (const [word] of coreRoutingText(prose).matchAll(
     /[\p{Script=Han}]+|(?:(?!\p{Script=Han})[\p{L}\d_.-])+/gu,
@@ -530,6 +525,16 @@ const resumedDispatchGuide = [
   "新执行者用 delegate_task 异步派单，首行写简短派单说明。仅独立工作才并行。同一文件一人写。仅还有下一单时传 continueDispatch:true，派完等待唤醒。",
 ].join("\n");
 
+export function projectTodoBrief(text: string, instructions?: string) {
+  return [
+    instructions?.trim(),
+    "仅登记待办，不执行。逐条调用 t3_project_task，action=create，registerTodo=true，title 简述事项，excerpt 逐字填写标记后的内容。确认成功后简短告知用户。",
+    text,
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+}
+
 export function projectTurnText(
   config: ProjectCoordinator | undefined,
   thread: CoreConversationRef & {
@@ -556,14 +561,7 @@ export function projectTurnText(
 ): string {
   if (!config?.enabled || !config.rootThreadId || isCoreSlashCommand(text)) return text;
   const root = config.rootThreadId === thread.id;
-  if (root && isCoreTodoOnly(text))
-    return [
-      config.instructions?.trim(),
-      "仅登记待办，不执行。逐条调用 t3_project_task，action=create，registerTodo=true，title 简述事项，excerpt 逐字填写标记后的内容。确认成功后简短告知用户。",
-      text,
-    ]
-      .filter(Boolean)
-      .join("\n\n");
+  if (root && isCoreTodoOnly(text)) return projectTodoBrief(text, config.instructions);
   const taskRole = coreTaskRole(config.rootThreadId, thread);
   const child = taskRole === "worker" || isProjectWorker(config.rootThreadId, thread);
   if (!root && !child && !workerBranch) return text;

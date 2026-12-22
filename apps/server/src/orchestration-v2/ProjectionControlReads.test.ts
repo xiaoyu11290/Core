@@ -199,6 +199,64 @@ const storageCases = [
   },
 ];
 
+it.effect("keeps a new todo out of the original worker's instructions during a turn", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const text = "待办：核对旧页面的文案";
+    const events = fixtureEvents(yield* DateTime.now);
+    for (const event of events) {
+      yield* store.apply(
+        event.type === "message.updated"
+          ? { ...event, payload: { ...event.payload, text } }
+          : event,
+      );
+    }
+    const sent: string[] = [];
+    const sessions = Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
+      get: () =>
+        Effect.succeedSome({
+          steerTurn: ({ message }: { message: { text: string } }) =>
+            Effect.sync(() => {
+              sent.push(message.text);
+            }),
+        } as never),
+    });
+    yield* Effect.gen(function* () {
+      const control = yield* ProviderTurnControlService.ProviderTurnControlServiceV2;
+      yield* control.steer({
+        threadId,
+        providerThreadId,
+        providerTurnId,
+        providerSessionId,
+        messageId,
+      });
+    }).pipe(
+      Effect.provide(
+        ProviderTurnControlService.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              sessions,
+              Layer.mock(EventSink.EventSinkV2)({}),
+              layerSettings({
+                projectCoordinators: {
+                  [ProjectId.make("project:control-reads")]: {
+                    enabled: true,
+                    rootThreadId: threadId,
+                  },
+                },
+              }),
+            ),
+          ),
+        ),
+      ),
+    );
+    assert.lengthOf(sent, 1);
+    assert.include(sent[0]!, "registerTodo=true");
+    assert.isTrue(sent[0]!.endsWith(text));
+    assert.notInclude(sent[0]!, "t3_thread_send");
+  }).pipe(Effect.provide(ProjectionStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)))),
+);
+
 it.effect.each(storageCases)(
   "$storage: finds the active root turn without an attempt reverse link",
   ({ storeLayer }) =>

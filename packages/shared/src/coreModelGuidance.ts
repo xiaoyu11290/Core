@@ -582,17 +582,22 @@ const requestedActions = [
 export function coreRoutingRequest(text: string) {
   const unfenced = text.replace(/(```|~~~)[\s\S]*?(?:\1|$)/gu, "\n");
   const hasSnippet = unfenced !== text;
-  const positive = unfenced.replace(
-    /(?:不需要|不要(?!只)|无需|不必|不用|请勿|\b(?:do not|don't|without)\b)[^，。！？；,;\n.!?]*/giu,
-    " ",
-  );
-  const prose = positive.replace(/`[^`\n]+`/gu, " ");
-  const lead = prose
-    .slice(0, 320)
+  // A pasted log often comes before the actual request. Keep both ends, outside code fences.
+  const long = unfenced.length > 4096;
+  const sample = long ? unfenced.slice(0, 3072) + "\n" + unfenced.slice(-1024) : unfenced;
+  const positive = sample
+    .toLowerCase()
     .replace(
-      /关于|介绍|描述|解释|\b(?:about|on|for|explaining|explanation|description|describing|regarding)\b/giu,
-      "\n",
+      /(?:不需要|不要(?!只)|无需|不必|不用|请勿|\b(?:do not|don't|without)\b)[^，。！？；,;\n.!?]*/giu,
+      " ",
     );
+  const prose = positive.replace(/`[^`\n]+`/gu, " ");
+  const lead = (
+    long ? prose.slice(0, 320) + "\n" + prose.slice(-320) : prose.slice(0, 320)
+  ).replace(
+    /关于|介绍|描述|解释|\b(?:about|on|for|explaining|explanation|description|describing|regarding)\b/giu,
+    "\n",
+  );
   let first = Infinity;
   let action: string | undefined;
   for (const [specialty, pattern] of requestedActions) {

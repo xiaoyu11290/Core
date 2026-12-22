@@ -1,5 +1,6 @@
 import { codexPluginInputs } from "@t3tools/shared/codexPluginMentions";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
+import { isCoreTodoOnly } from "@t3tools/shared/coreProjectRole";
 import {
   MessageId,
   type ModelSelection,
@@ -21,6 +22,7 @@ import * as Stream from "effect/Stream";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { ServerSettingsService } from "../serverSettings.ts";
 import { coreTaskRoutingBrief } from "./CoreTaskRouting.ts";
+import { projectTodoBrief } from "./projectCoordinator.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
@@ -459,17 +461,21 @@ export const layer: Layer.Layer<
             Object.values(coordinator).some(
               (project) => project.enabled && project.rootThreadId === input.threadId,
             );
-          const routingBrief = projectMain
-            ? coreTaskRoutingBrief(
-                yield* projections
-                  .getCoreTaskRouting(input.threadId, run.id, message.text)
-                  .pipe(Effect.orElseSucceed(() => null)),
-              )
-            : "";
-          const text = projectComposerContextForProvider({
-            text: message.text,
-            records: message.context?.records ?? [],
-          });
+          const registeringTodo = projectMain && isCoreTodoOnly(message.text);
+          const routingBrief =
+            projectMain && !registeringTodo
+              ? coreTaskRoutingBrief(
+                  yield* projections
+                    .getCoreTaskRouting(input.threadId, run.id, message.text)
+                    .pipe(Effect.orElseSucceed(() => null)),
+                )
+              : "";
+          const text = registeringTodo
+            ? projectTodoBrief(message.text)
+            : projectComposerContextForProvider({
+                text: message.text,
+                records: message.context?.records ?? [],
+              });
           yield* loaded.session.value
             .steerTurn({
               threadId: input.threadId,

@@ -6,6 +6,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { it as effectIt } from "@effect/vitest";
 import {
   CheckpointScopeId,
+  ComposerContextId,
   EnvironmentId,
   CommandId,
   ContextHandoffId,
@@ -2376,6 +2377,44 @@ effectIt.effect(
     }),
 );
 
+effectIt.effect("does not use a finished goal to select memory for an unrelated request", () =>
+  Effect.gen(function* () {
+    const text = "帮我润色演讲稿。";
+    const h = makeLocalCommandHarness({ text, projectIndex: true });
+    const initial = h.projection();
+    const objective = "整理账本数据。";
+    h.setProjection({
+      ...initial,
+      thread: { ...initial.thread, managedGoal: { managed: true, status: "complete", objective } },
+    });
+    yield* h.start;
+    const prompt = h.startTurn.mock.calls[0]?.[0].message.text;
+    expect(prompt).toContain(objective);
+    expect(prompt).toContain(text);
+    expect(prompt).not.toContain("核对导入账本");
+  }),
+);
+
+effectIt.effect("keeps explicit todo registration separate from active goals and links", () =>
+  Effect.gen(function* () {
+    const text = "/todo 修复导出功能\n待办：整理 [输出](t3-context://v1/terminal/output)";
+    const h = makeLocalCommandHarness({ text, projectIndex: true });
+    h.tryHandlePromptCommand.mockReturnValue(Effect.succeed(false));
+    const initial = h.projection();
+    const objective = "让原负责人继续执行导入工作。";
+    h.setProjection({
+      ...initial,
+      thread: { ...initial.thread, managedGoal: { managed: true, status: "active", objective } },
+    });
+    yield* h.start;
+    const prompt = h.startTurn.mock.calls[0]?.[0].message.text;
+    expect(prompt).toContain("registerTodo=true");
+    expect(prompt?.endsWith(text)).toBe(true);
+    expect(prompt).not.toContain(objective);
+    expect(prompt).not.toContain("threadId=existing-worker");
+  }),
+);
+
 effectIt.effect(
   "bounds model routing context in a real turn, skips only accepted copies and replays on a fresh native session",
   () =>
@@ -2439,6 +2478,40 @@ effectIt.effect(
           messages: initial.messages.map((message) => ({ ...message, text: reordered })),
         });
         yield* start();
+        const terminal = "旧日志里提到专家28。";
+        h.setProjection({
+          ...initial,
+          messages: initial.messages.map((message) => ({
+            ...message,
+            text: request + " [专家29 的输出](t3-context://v1/terminal/output)",
+            context: {
+              version: 1,
+              records: [
+                {
+                  version: 1,
+                  kind: "terminal",
+                  contextId: ComposerContextId.make("output"),
+                  label: "专家29 的输出",
+                  terminalId: "t1",
+                  terminalLabel: "Terminal",
+                  lineStart: 1,
+                  lineEnd: 1,
+                  text: terminal,
+                },
+              ],
+            },
+          })),
+        });
+        yield* start();
+        const objective = "让专家26整理表格。";
+        h.setProjection({
+          ...initial,
+          thread: {
+            ...initial.thread,
+            managedGoal: { managed: true, status: "complete", objective },
+          },
+        });
+        yield* start();
         h.setProjection(initial);
         nativeId = "fixture-B";
         yield* start();
@@ -2461,8 +2534,9 @@ effectIt.effect(
         h.setProjection(initial);
         yield* start();
         const prompts = h.startTurn.mock.calls.map(([turn]) => turn.message.text);
-        expect(prompts).toHaveLength(7);
-        const [refused, accepted, repeated, ranked, fresh, updated, disabled] = prompts;
+        expect(prompts).toHaveLength(9);
+        const [refused, accepted, repeated, ranked, quoted, historical, fresh, updated, disabled] =
+          prompts;
         expect(refused).toBe(accepted);
         expect(accepted).toContain(notes.codex["专家31"]);
         expect(accepted).toContain(notes.codex["专家0"]);
@@ -2471,6 +2545,12 @@ effectIt.effect(
         expect(ranked).toContain(reordered);
         expect(ranked).not.toContain(notes.codex["专家0"]);
         expect(ranked).not.toContain(notes.codex["专家31"]);
+        expect(quoted).toContain(terminal);
+        expect(quoted).not.toContain(notes.codex["专家28"]);
+        expect(quoted).not.toContain(notes.codex["专家29"]);
+        expect(historical).toContain(objective);
+        expect(historical).not.toContain(notes.codex["专家26"]);
+        expect(historical).not.toContain("用户设置的分工备注");
         expect(fresh).toBe(accepted);
         expect(updated).toContain("取代");
         expect(updated).toContain(changed);

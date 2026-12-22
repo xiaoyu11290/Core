@@ -83,6 +83,10 @@ describe("native project coordination", () => {
     expect(Buffer.byteLength(prior)).toBeGreaterThan(23_000);
     expect(Buffer.byteLength(directory)).toBeLessThanOrEqual(WORKER_DIRECTORY_BYTES);
     expect(directory.split("\n")[0]).toBe(JSON.stringify(["模型池", ...entries[31]!]));
+    for (const material of ["数据行\n".repeat(1_200), "~~~\n" + "专家2\n".repeat(1_200) + "~~~"]) {
+      const tail = workerNoteDirectory(notes, {}, material + "\n" + request);
+      expect(tail.split("\n")[0]).toBe(directory.split("\n")[0]);
+    }
     expect(directory).toContain("orchestrator_capabilities");
     const ranked = workerNoteDirectory(
       { pool: { 专家3: "格式整理", 专家31: "实验", 绘图: "前端实现" } },
@@ -210,6 +214,8 @@ describe("native project coordination", () => {
       ["请总结这个报错。" + trace, "writer"],
       ["查找这个报错的来源。" + trace, "finder"],
       ["请用 `writer` 翻译材料。" + trace, "writer"],
+      ["~~~\n" + "finder.lookup()\n".repeat(460) + "~~~\n请翻译这段示例。", "writer"],
+      ["这是一份错误日志。\n" + "line 1024\n".repeat(650) + "只要总结，不改程序。", "writer"],
     ] as const;
     for (const [text, expected] of cases) {
       const first = workerNoteDirectory({ people }, undefined, text).split("\n")[0];
