@@ -6005,6 +6005,11 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
         );
         assert.equal(named?.projectTaskThreadId, report.projectTaskThreadId);
         assert.equal(named?.stageTitle, "Source review");
+        yield* send("by-key", "Check guide:project-free-text in Source review");
+        const byKey = (yield* orchestrator.getThreadProjection(child.childThreadId)).runs.find(
+          (run) => run.userMessageId === "message:project-free-text:by-key",
+        );
+        assert.equal(byKey?.projectTaskThreadId, "guide:project-free-text");
       }),
     );
   },

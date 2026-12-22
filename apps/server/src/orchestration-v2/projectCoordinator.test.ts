@@ -703,6 +703,14 @@ describe("native project coordination", () => {
     }));
     const eligible = new Set([child, ...recent.map((task) => task.childThreadId)]);
     const history = [...recent, completed];
+    for (const [request, owner] of [
+      ["日志如下\n" + "trace output\n".repeat(500) + "只修改算法优势对比", "comparison-task"],
+      ["请更新预算核对 13 的金额", "budget-13"],
+      ["check budget-owner-12", "budget-12"],
+    ] as const) {
+      const result = projectWorkerRoster(config, history, request, eligible);
+      expect.soft(result.completed.map(({ task }) => task.id)).toEqual([owner]);
+    }
     const roster = projectTurnText(
       config,
       rootThread,
@@ -777,6 +785,19 @@ describe("native project coordination", () => {
     );
     expect(activeCard.active.map((task) => task.id)).toEqual(["old"]);
     expect(activeCard.activeCount).toBe(1);
+    const crowded = projectWorkerRoster(
+      config,
+      [
+        { ...old, status: "running" },
+        ...recent.map((entry) => ({ ...entry, status: "waiting" as const })),
+      ],
+      "飞行检测的置信度校准研究进度如何？",
+      eligible,
+    );
+    expect(crowded.activeCount).toBe(15);
+    expect(crowded.active).toHaveLength(6);
+    expect(crowded.active[0]?.id).toBe(old.id);
+    expect(crowded.active[1]?.id).toBe("budget-13");
     const deleted = {
       ...old,
       id: NodeId.make("removed"),
@@ -827,6 +848,25 @@ describe("native project coordination", () => {
       eligible,
     );
     expect(withPath.referencedReports).toEqual(new Set([projectReportId(old.id)]));
+    const files = [
+      { ...old, result: "见 `/assets/report.pdf`" },
+      { ...another, result: "见 `/assets/final-report.pdf`" },
+      { ...recent[0]!, result: "见 `/assets/调研报告.pdf`" },
+      { ...recent[1]!, result: "见 `/assets/旧调研报告.pdf`" },
+    ];
+    for (const [request, matches] of [
+      ["修改 final-report.pdf", [1]],
+      ["只核对 report.pdf.bak", []],
+      ["请找 report.pdf.", [0]],
+      ["修改 /assets/旧调研报告.pdf", [3]],
+      ["请把旧调研报告.pdf换成调研报告.pdf", [2, 3]],
+      ["核对 final-report.pdf 和 report.pdf", [0, 1]],
+    ] as const) {
+      expect(
+        prepareProjectIndex(config, files, request, undefined, eligible).referencedReports,
+        request,
+      ).toEqual(new Set(matches.map((i) => projectReportId(files[i]!.id))));
+    }
     const otherReport = { ...another, result: "见 `/work/second/comparison.pdf`" };
     const appendix = { ...recent[0]!, result: "交付见 `/docs/appendix.md`" };
     const comparison = prepareProjectIndex(

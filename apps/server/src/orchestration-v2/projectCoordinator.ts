@@ -21,7 +21,7 @@ import {
   projectSearchTerms,
 } from "@t3tools/shared/coreProjectMemory";
 import { collectCodexPluginMentions } from "@t3tools/shared/codexPluginMentions";
-import { coreTaskLabelMentioned } from "./CoreTaskRouting.ts";
+import { coreTaskLabelMatcher } from "./CoreTaskRouting.ts";
 import * as Context from "effect/Context";
 import {
   CORE_PROJECT_ARTIFACTS_DIRECTORY,
@@ -85,8 +85,9 @@ export function prepareProjectIndex(
       )
     : entries;
   const request = query.normalize("NFKC").toLowerCase().replaceAll("\\", "/");
+  const mentions = coreTaskLabelMatcher(request);
   // Resolve paths per file. A full path to one report must not hide a second named attachment.
-  const files = new Map<string, { exact: string[]; named: string[] }>();
+  const files = new Map<string, { path: string; id: string }[]>();
   if (request.includes(".")) {
     for (const entry of scoped) {
       if (entry.decision) continue;
@@ -97,17 +98,29 @@ export function prepareProjectIndex(
           .replaceAll("\\", "/")
           .replace(/(?:[#:]l?\d+(?:-l?\d+)?)$/u, "");
         const name = path.split("/").at(-1);
-        if (!name || !request.includes(name) || !coreTaskLabelMentioned(request, name)) continue;
-        const hits = files.get(name) ?? { exact: [], named: [] };
-        if (path.includes("/") && request.includes(path)) hits.exact.push(entry.id);
-        else hits.named.push(entry.id);
+        if (!name || !request.includes(name)) continue;
+        const hits = files.get(name) ?? [];
+        hits.push({ path, id: entry.id });
         files.set(name, hits);
       }
     }
   }
-  const byFile = new Set(
-    [...files.values()].flatMap(({ exact, named }) => (exact.length ? exact : named)),
-  );
+  // Consume the longest known name at each mention. “旧报告.pdf 和 报告.pdf” still names both.
+  const byFile = new Set<string>();
+  let remaining = request;
+  for (const [name, hits] of [...files].sort(([a], [b]) => b.length - a.length)) {
+    remaining = remaining.replaceAll(name, (value, at: number) => {
+      const end = at + name.length;
+      if (
+        /[\w.-]/u.test(remaining.charAt(at - 1)) ||
+        /^(?:[\w-]|\.\w)/u.test(remaining.slice(end, end + 2))
+      )
+        return value;
+      const exact = hits.filter(({ path }) => path.includes("/") && remaining.endsWith(path, end));
+      for (const { id } of exact.length ? exact : hits) byFile.add(id);
+      return "\0";
+    });
+  }
   const matches = byFile.size
     ? [
         ...scoped.filter((entry) => byFile.has(entry.id)),
@@ -123,7 +136,7 @@ export function prepareProjectIndex(
         (entry) =>
           !entry.decision &&
           reusableChildThreads?.has(entry.source) &&
-          (byFile.has(entry.id) || coreTaskLabelMentioned(request, entry.title)),
+          (byFile.has(entry.id) || mentions(entry.title)),
       )
       .map((entry) => entry.id),
   );
@@ -432,27 +445,41 @@ export function projectWorkerRoster(
   referencedTaskIds?: readonly ThreadId[],
 ) {
   const visible = visibleAssignments(config, previous);
-  const active = visible
-    .filter(
-      (t) =>
-        t.origin === "app_owned" &&
-        !isDirectProjectDiscussion(t) &&
-        t.childThreadId &&
-        (!referencedTaskIds?.length ||
-          referencedTaskIds.includes(t.projectTaskThreadId ?? t.childThreadId)) &&
-        ["pending", "running", "waiting"].includes(t.status),
-    )
-    .toSorted(
-      (a, b) =>
-        Number(b.status === "waiting") - Number(a.status === "waiting") ||
-        b.updatedAt.epochMilliseconds - a.updatedAt.epochMilliseconds,
-    );
+  const request = text.length > 3072 ? text.slice(0, 2048) + "\n" + text.slice(-1024) : text;
+  const mentions = coreTaskLabelMatcher(request);
+  const labels = (task: OrchestrationV2Subagent) => [
+    task.projectTaskTitle,
+    task.stageTitle,
+    task.title,
+  ];
+  const active = visible.filter(
+    (t) =>
+      t.origin === "app_owned" &&
+      !isDirectProjectDiscussion(t) &&
+      t.childThreadId &&
+      (!referencedTaskIds?.length ||
+        referencedTaskIds.includes(t.projectTaskThreadId ?? t.childThreadId)) &&
+      ["pending", "running", "waiting"].includes(t.status),
+  );
+  const activeLimit = 6;
+  const named = new Set(
+    active.length > activeLimit
+      ? active.filter(
+          (t) => mentions(t.projectTaskThreadId ?? t.childThreadId) || labels(t).some(mentions),
+        )
+      : [],
+  );
+  active.sort(
+    (a, b) =>
+      Number(named.has(b)) - Number(named.has(a)) ||
+      Number(b.status === "waiting") - Number(a.status === "waiting") ||
+      b.updatedAt.epochMilliseconds - a.updatedAt.epochMilliseconds,
+  );
   const completed: { task: OrchestrationV2Subagent; closed: boolean }[] = [];
   if (reusableChildThreads) {
     const slot = (task: OrchestrationV2Subagent) =>
       task.childThreadId + "\0" + (task.projectTaskThreadId ?? task.childThreadId);
     const listed = new Set(active.map(slot));
-    const request = text.slice(0, 2048);
     const terms = projectSearchTerms(request.normalize("NFKC").toLowerCase());
     const continuation =
       /^(?:请)?(?:继续|接着|恢复|上次|刚才|再改|重做|进度|resume\b|continue\b|try again\b|status\b)/iu.test(
@@ -475,14 +502,14 @@ export function projectWorkerRoster(
           return [];
         const key = task.projectTaskThreadId ?? childId;
         if (referencedTaskIds?.length && !referencedTaskIds.includes(key)) return [];
-        const labels = [task.projectTaskTitle, task.stageTitle, task.title];
-        const exact = labels.some((label) => coreTaskLabelMentioned(request, label));
-        const title = labels.join(" ").normalize("NFKC").toLowerCase();
+        const titles = labels(task);
+        const exact = titles.some(mentions);
+        const title = titles.join(" ").normalize("NFKC").toLowerCase();
         let score = 0;
         for (const term of terms) if (term.length > 1 && title.includes(term)) score++;
         const referenced =
           referencedReports?.size && referencedReports.has(projectReportId(task.id));
-        const byKey = referencedTaskIds?.includes(key) || request.includes(key);
+        const byKey = referencedTaskIds?.includes(key) || mentions(key);
         if (!exact && !referenced && !byKey && !score && !continuation) return [];
         return [
           {
@@ -508,7 +535,7 @@ export function projectWorkerRoster(
       completed.push({ task, closed });
     }
   }
-  return { active: active.slice(0, 6), activeCount: active.length, completed };
+  return { active: active.slice(0, activeLimit), activeCount: active.length, completed };
 }
 
 const dispatchGuide = [

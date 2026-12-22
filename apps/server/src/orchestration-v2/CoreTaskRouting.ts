@@ -32,13 +32,19 @@ export interface CoreTaskRouting {
   readonly owners: ReadonlyArray<CoreTaskOwner>;
 }
 
-export function coreTaskLabelMentioned(text: string, label: string | null | undefined) {
-  const name = label?.normalize("NFKC").trim().toLowerCase();
-  if (!name || name.length < 2) return false;
+export function coreTaskLabelMatcher(text: string) {
   const message = text.normalize("NFKC").toLowerCase();
-  if (!/^[\w .-]+$/u.test(name)) return message.includes(name);
-  const pattern = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp(`(?:^|[^\\w])${pattern}(?:$|[^\\w])`, "u").test(message);
+  return (label: string | null | undefined) => {
+    const name = label?.normalize("NFKC").trim().toLowerCase();
+    if (!name || name.length < 2) return false;
+    // Check each edge separately so “预算 1” matches “改预算 1” but not “预算 13”.
+    for (let at = message.indexOf(name); at !== -1; at = message.indexOf(name, at + 1)) {
+      if (/^\w/u.test(name) && /\w/u.test(message.charAt(at - 1))) continue;
+      if (/\w$/u.test(name) && /\w/u.test(message.charAt(at + name.length))) continue;
+      return true;
+    }
+    return false;
+  };
 }
 
 export function resolveCoreChildFollowup(
@@ -51,7 +57,7 @@ export function resolveCoreChildFollowup(
 ) {
   type Assignment = OrchestrationV2Subagent;
   const tasks = new Map<ThreadId, Assignment[]>();
-  const mentions = (label: string | null | undefined) => coreTaskLabelMentioned(text, label);
+  const mentions = coreTaskLabelMatcher(text);
 
   for (const assignment of assignments) {
     if (
@@ -80,7 +86,10 @@ export function resolveCoreChildFollowup(
           mentionedStages.add(title);
         }
       }
-      return { entry, named: entry[1].some((round) => mentions(round.projectTaskTitle)), titles };
+      const named = entry[1].some(
+        (round) => mentions(round.projectTaskTitle) || mentions(round.projectTaskThreadId),
+      );
+      return { entry, named, titles };
     });
     const named = matches.filter((match) => match.named);
     const selected = named.length === 1 ? named[0] : undefined;
