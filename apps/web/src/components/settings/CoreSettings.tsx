@@ -9,6 +9,7 @@ import {
   coreAssignmentTopics,
   coreNoteSpecialties,
   coreGuidanceMatches,
+  coreGuidancePhrases,
   coreModelVisible,
   coreReasoningDescriptor,
   coreReasoningSelection,
@@ -442,6 +443,8 @@ function ModelDirectory({
   const effortLabel = (label: string) =>
     label === "Max" ? label : translateWebSource(locale, gt(label));
   const needle = search.trim().toLowerCase();
+  const terms = needle.split(/\s+/);
+  const phrases = coreGuidancePhrases(terms);
   function routingNote(instanceId: ProviderInstanceId, model: string) {
     const shared = settings.coreModelUsageNotes?.[instanceId]?.[model]?.trim() ?? "";
     const own = project?.modelUsageNotes?.[instanceId]?.[model]?.trim() ?? "";
@@ -486,9 +489,16 @@ function ModelDirectory({
           for (const term of group) specialties.add(term);
         }
       }
+      if (!needle) return true;
+      const identity = [name, id, provider.driver, displayModel(model), model.slug]
+        .join(" ")
+        .toLowerCase();
+      const matchesTerm = (word: string) =>
+        identity.includes(word) || (!!note && coreGuidanceMatches(note, word));
       return (
-        [name, displayModel(model), model.slug].join(" ").toLowerCase().includes(needle) ||
-        (!!note && coreGuidanceMatches(note, needle))
+        matchesTerm(needle) ||
+        (terms.length > 1 && terms.every(matchesTerm)) ||
+        (phrases.length > 1 && phrases.length < terms.length && phrases.every(matchesTerm))
       );
     });
     return models.length || (filter === "all" && name.toLowerCase().includes(needle))

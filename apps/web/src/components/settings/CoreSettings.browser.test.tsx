@@ -300,6 +300,18 @@ it("finds an effective routing note without opening editors and restores inherit
   await expect.element(screen.getByRole("region", { name: "Codex", exact: true })).toBeVisible();
   await changed.click();
   const search = screen.getByRole("textbox", { name: /Find models/i });
+  await search.fill("codex-studio Sol front end");
+  await expect.element(studio).toBeVisible();
+  await expect
+    .element(screen.getByRole("region", { name: "Codex", exact: true }))
+    .not.toBeInTheDocument();
+  await search.fill("codex-studio Sol backend");
+  await expect.element(screen.getByText("No matching models.", { exact: true })).toBeVisible();
+  await search.fill("Codex  Sol 图表");
+  await expect.element(studio).not.toBeInTheDocument();
+  await expect
+    .element(screen.getByText("Review charts for accessibility", { exact: true }))
+    .toBeVisible();
   await search.fill("前端");
   await expect
     .element(screen.getByRole("region", { name: "Codex", exact: true }))
