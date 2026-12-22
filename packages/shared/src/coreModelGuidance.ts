@@ -554,22 +554,30 @@ export function coreGuidanceMatches(note: string, term: string) {
 const requestedActions = [
   [
     "编程",
-    /(?:写|开发|实现|修改|重构|修复)[^，。！？\n]{0,24}(?:代码|程序|脚本|函数|组件|接口|算法|bug)|\b(?:implement|refactor|debug|(?:write|build|create|fix|rewrite)\b[^.!?\n]{0,40}\b(?:function|script|code|program|class|component|bug))\b/iu,
+    /(?:重?写|开发|实现|修改|重构|修复)[^，。！？\n]{0,24}(?:代码|程序|脚本|函数|组件|接口|算法|bug)|\b(?:implement|refactor|debug|(?:write|build|create|fix|rewrite)\b[^.!?\n]{0,40}\b(?:function|script|code|program|class|component|bug|utility))\b/iu,
   ],
-  ["翻译", /翻译|译[成为]|英译中|中译英|\btranslate\b/iu],
+  ["翻译", /翻译|译[成为]|英译中|中译英|翻成\p{Script=Han}{1,6}[语文]|\btranslate\b/iu],
   [
     "润色",
-    /润色|改写|校对|优化措辞|\b(?:rewrite|rephrase|edit|revise|proofread|polish|correct the grammar)\b/iu,
+    /润色|改写|重写|校对|优化措辞|(?:改|写|说)得[^，。！？\n]{0,10}(?:自然|通顺|口语|好读|简洁)|\b(?:rewrite|rephrase|edit|revise|proofread|polish|correct the grammar)\b/iu,
   ],
   [
     "摘要",
     /总结|概括|写摘要|做摘要|精简|\b(?:summari[sz]e|condense|(?:give|write|provide) (?:a |me a )?summary)\b/iu,
   ],
-  ["提取", /提取|抽取|抽出|\bextract\b/iu],
+  [
+    "格式转换",
+    /(?:整理|排|列|拆|转(?:换)?|存|导出|输出|录入)[成为到]?\s*(?:[一两三四\d]+[张个份列行]\s*)?(?:表格|列表|清单|表(?=$|[，。！？、\s])|\b(?:jsonl?|csv|tsv|xml|ya?ml|xlsx?|markdown)\b)|\b(?:convert|format|export|turn)\b[^\n.!?]{0,48}\b(?:to|into|as) (?:an? )?(?:jsonl?|csv|tsv|xml|ya?ml|xlsx?|markdown|table)\b/iu,
+  ],
+  ["提取", /提取|抽取|抽出|照录|逐字录入|原样摘录|\bextract\b/iu],
   ["分类", /分类|归类|\b(?:classify|categorize)\b/iu],
   [
     "搜索",
     /联网|查证|查找|检索|搜索|搜集|查(?:一下|资料)|公开资料|找出.{0,8}(?:来源|链接)|\b(?:search (?:for|the web)|look up|find sources|who (?:is|are|was|were|wrote)|when (?:was|did|were)|where (?:is|was|are|were))\b/iu,
+  ],
+  [
+    "逻辑",
+    /(?:推导|推理|解题)(?:过程|步骤|思路|答案)|(?:选出|判断)[^，。！？\n]{0,8}(?:结论|正误|对错|正确答案)|(?:给出|写出|说明)[^，。！？\n]{0,8}(?:解法|推理|证明)|\b(?:deduce|prove that|reason step by step)\b/iu,
   ],
   [
     "写作",
@@ -577,6 +585,22 @@ const requestedActions = [
   ],
   ["数学", /求解|计算(?!机)|求.{0,8}(?:概率|面积|长度)|\b(?:calculate|solve|compute)\b/iu],
 ] as const;
+
+function requestedAction(lead: string) {
+  let first = Infinity;
+  let action: string | undefined;
+  for (const [specialty, pattern] of requestedActions) {
+    const index = lead.search(pattern);
+    if (index >= 0 && index < first) {
+      first = index;
+      action = specialty;
+    }
+  }
+  return action;
+}
+
+const directedRequest =
+  /^\s*(?:请|麻烦|帮我|帮忙|只(?:要|需)|我(?:只)?(?:要|需要|想)|(?:please|can you|could you|i need)\b)/iu;
 
 function questionQuantityCount(text: string) {
   // Don't count dates or a quoted reference following the question as operands.
@@ -615,15 +639,21 @@ export function coreRoutingRequest(text: string) {
     /关于|介绍|描述|解释|\b(?:about|on|for|explaining|explanation|description|describing|regarding)\b/giu,
     "\n",
   );
-  let first = Infinity;
-  let action: string | undefined;
-  for (const [specialty, pattern] of requestedActions) {
-    const index = lead.search(pattern);
-    if (index >= 0 && index < first) {
-      first = index;
-      action = specialty;
-    }
-  }
+  // A separate request after pasted material may override verbs inside the material.
+  const body = prose.trimEnd();
+  const lastBreak = body.lastIndexOf("\n");
+  const closing = lastBreak >= 0 ? body.slice(lastBreak + 1).trim() : "";
+  const closingRequest = closing.length <= 320 && directedRequest.test(closing);
+  const introduced =
+    directedRequest.test(prose) ||
+    /下列|以下|下面|如下|\b(?:the following|below)\b/iu.test(prose.split("\n", 1)[0] ?? "");
+  const refersBack =
+    /这[条句话段份]|上(?:面|文|述)|前面|\b(?:above|this (?:sentence|instruction|request))\b/iu.test(
+      closing,
+    );
+  const actionAtEnd =
+    closingRequest && (!introduced || refersBack) ? requestedAction(closing) : undefined;
+  let action = actionAtEnd ?? requestedAction(lead);
   const quantities = action ? undefined : questionQuantityCount(prose);
   if (
     !action &&

@@ -145,7 +145,7 @@ describe("native project coordination", () => {
     const pool = {
       builder: "编程调试、接口设计、数学推理",
       editor: "翻译、写作、润色和摘要",
-      lookup: "联网检索、核对来源、提取字段、分类",
+      lookup: "联网检索、核对来源、提取字段、分类和格式转换",
     };
     const cases = [
       ["Rewrite this paragraph about API design in plain English.", "editor"],
@@ -198,6 +198,27 @@ describe("native project coordination", () => {
       ["请查找这个模型的公开评测，不要写测评脚本。", "lookup"],
       ["帮我写一个 JavaScript 函数，参数是一个故事。", "builder"],
       ["请把下面一段话翻译成英语。原文里有代码和公式。", "editor"],
+      ["计算两组误差均值。\n\n请把这条要求翻成英语。", "editor"],
+      ["帮我把通知改得更通顺一点。\n\n请计算本月发票的总金额。", "editor"],
+      ["把这段报错整理成两列表格，文字原样保留。", "lookup"],
+      ["请按原样逐条录入下面的数学公式，转成 CSV。", "lookup"],
+      ["请保留原话，把四段故事整理成 JSON 数组。", "lookup"],
+      ["请将这组实验数据转成 Markdown 表格。", "lookup"],
+      ["写一个 Python 脚本把表格转成 JSON。", "builder"],
+      ["请推导答案，最后整理成表格。", "builder"],
+      ["重写下面这个函数，保留逻辑。", "builder"],
+      ["计算万元和美元的比例。\r\n帮我把这句话翻成葡萄牙语。\r\n", "editor"],
+      ["Translate the following lines.\nPlease solve the problem.", "editor"],
+      ["选出合理的结论，再解释一下推理过程。", "builder"],
+      ["翻译下列题目。\n\n请选出正确答案并解释理由。", "editor"],
+      ["请把下面的论文摘要精简到三句话。\n\n计算过程和公式如下。", "editor"],
+      [
+        "计算误差。\n" + "这份原始材料只有数字和公式。".repeat(60) + "\n\n请按原文提取数字。",
+        "lookup",
+      ],
+      ["Solve the equation below.\n\nPlease translate this instruction into Chinese.", "editor"],
+      ["Convert this error log to CSV.", "lookup"],
+      ["Write a utility to convert an error log to CSV.", "builder"],
     ] as const;
     for (const [text, expected] of cases) {
       for (const models of [pool, Object.fromEntries(Object.entries(pool).reverse())]) {
