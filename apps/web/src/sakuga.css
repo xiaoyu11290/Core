@@ -179,6 +179,7 @@
   }
   & [data-sidebar-actions] > button[aria-current="page"],
   & [data-project-heading][data-current],
+  & [data-project-main][aria-current="page"],
   & [data-thread-item] [data-sidebar-row][aria-current="page"] {
     background: var(--sk-sheet);
     color: var(--sk-ink);

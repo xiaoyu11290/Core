@@ -10,6 +10,7 @@ import {
   FolderIcon,
   FolderOpenIcon,
   GripVerticalIcon,
+  HouseIcon,
   PinIcon,
   EllipsisIcon,
   MessageCircleIcon,
@@ -33,6 +34,7 @@ import { Kbd } from "../ui/kbd";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import "./projectDirectory.css";
 import { setThreadContextDragData } from "../chat/threadContextDrag";
+import { hasUnseenCompletion, resolveThreadLastVisitedAt } from "../Sidebar.logic";
 import { SidebarWorkingRing } from "./SidebarWorkingRing";
 import { type projectActivityLabel, taskPageSize } from "./projectTaskState";
 
@@ -53,6 +55,7 @@ export function ProjectWorkspaceNavigation({
   conversationCount,
   isMobile,
   rowId,
+  rootKey,
   active,
   activityLabel,
   jumpHint,
@@ -79,6 +82,7 @@ export function ProjectWorkspaceNavigation({
   conversationCount: number;
   isMobile: boolean;
   rowId: string;
+  rootKey: string | null;
   active: boolean;
   activityLabel: ReturnType<typeof projectActivityLabel>;
   jumpHint: string | undefined;
@@ -124,7 +128,33 @@ export function ProjectWorkspaceNavigation({
   const more =
     unloaded > 0 && older.environments.get(project.environmentId)?.pages.frontier != null;
 
-  const hasChildren = conversations.length > 0 || hasDraft || unloaded > 0;
+  const localVisit = useUiStateStore((state) =>
+    rootKey && mainThread?.lastVisitedAt === undefined
+      ? state.threadLastVisitedAtById[rootKey]
+      : undefined,
+  );
+  const hasChildren = !project.isScratch || conversations.length > 0 || hasDraft || unloaded > 0;
+  const headingActive = active && !expanded;
+  const mainWorking =
+    expanded &&
+    (activityLabel === "sidebar.status.working" ||
+      activityLabel === "sidebar.status.projectWaiting");
+  const unread =
+    expanded &&
+    !mainWorking &&
+    !active &&
+    mainThread?.latestRun?.status === "completed" &&
+    !mainThread.archivedAt &&
+    !mainThread.deletedAt &&
+    hasUnseenCompletion({
+      ...mainThread,
+      lastVisitedAt: resolveThreadLastVisitedAt(mainThread.lastVisitedAt, localVisit),
+    });
+  const mainStatus = mainWorking ? t(activityLabel) : unread ? t("sidebar.status.done") : undefined;
+  function enterMain() {
+    closeCard();
+    openMain();
+  }
   if (!canRead) return null;
   const Folder = expanded && hasChildren ? FolderOpenIcon : FolderIcon;
   const folderIcon = <Folder className="size-4" strokeWidth={1.65} />;
@@ -155,10 +185,10 @@ export function ProjectWorkspaceNavigation({
         <div
           ref={rowRef}
           data-project-heading=""
-          data-current={active || undefined}
+          data-current={headingActive || undefined}
           className={cn(
             "group/project relative hover-feedback flex min-w-0 items-center rounded-md px-1",
-            active
+            headingActive
               ? "core-directory-selected"
               : "hover:bg-sidebar-row-hover has-[:focus-visible]:bg-sidebar-row-hover",
           )}
@@ -203,20 +233,16 @@ export function ProjectWorkspaceNavigation({
           {!project.isScratch && (
             <button
               type="button"
-              aria-current={active ? "page" : undefined}
+              aria-current={headingActive ? "page" : undefined}
               aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
               aria-description={t("sidebar.openProjectChat", { name: label })}
               data-sidebar-row={rowId}
               disabled={!mainBound && !canOpenNew}
               className={cn(
                 "flex h-9 min-w-0 flex-1 items-center gap-2 rounded-md px-1 text-start text-sm font-medium focus-visible:outline-ring",
-                !hasChildren && "ps-6",
-                active ? "text-foreground" : "text-sidebar-foreground",
+                headingActive ? "text-foreground" : "text-sidebar-foreground",
               )}
-              onClick={() => {
-                closeCard();
-                openMain();
-              }}
+              onClick={enterMain}
             >
               <span
                 aria-hidden
@@ -227,7 +253,7 @@ export function ProjectWorkspaceNavigation({
                 <GripVerticalIcon className="size-4" data-project-grip="" />
               </span>
               <span className="min-w-0 flex-1 truncate">{label}</span>
-              {activityLabel && (
+              {activityLabel && !mainWorking && (
                 <Tooltip>
                   <TooltipTrigger render={<span className="inline-flex" />}>
                     {activityLabel === "sidebar.status.approval" ? (
@@ -251,7 +277,7 @@ export function ProjectWorkspaceNavigation({
                   <TooltipPopup side="top">{t(activityLabel)}</TooltipPopup>
                 </Tooltip>
               )}
-              {jumpHint && <Kbd aria-hidden>{jumpHint}</Kbd>}
+              {!expanded && jumpHint && <Kbd aria-hidden>{jumpHint}</Kbd>}
             </button>
           )}
           <div
@@ -409,7 +435,48 @@ export function ProjectWorkspaceNavigation({
             className={cn("mb-1", !project.isScratch && "relative ps-5")}
             {...conversationReorder}
           >
-            {drafts}
+            {!project.isScratch && (
+              <li>
+                <button
+                  type="button"
+                  data-project-main=""
+                  data-sidebar-row={rootKey ?? `${rowId}:main`}
+                  data-sidebar-parent={rowId}
+                  aria-current={active && expanded ? "page" : undefined}
+                  aria-label={t("projectActivity.manager")}
+                  aria-description={mainStatus}
+                  disabled={!mainBound && !canOpenNew}
+                  onClick={enterMain}
+                  className={cn(
+                    "hover-feedback flex h-8 w-full items-center gap-2 rounded-lg ps-3 pe-2.5 text-start text-sm text-sidebar-foreground outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-50",
+                    active
+                      ? "core-directory-selected font-medium"
+                      : "hover:bg-sidebar-row-hover focus-visible:bg-sidebar-row-hover",
+                  )}
+                >
+                  <HouseIcon aria-hidden className="size-4 shrink-0" strokeWidth={1.65} />
+                  <span className="min-w-0 flex-1 truncate">{t("projectActivity.manager")}</span>
+                  {mainStatus && (
+                    <Tooltip>
+                      <TooltipTrigger render={<span className="inline-flex shrink-0" />}>
+                        {mainWorking ? (
+                          <SidebarWorkingRing label={mainStatus} />
+                        ) : (
+                          <span
+                            role="img"
+                            aria-label={mainStatus}
+                            className="size-1.5 rounded-full bg-success"
+                          />
+                        )}
+                      </TooltipTrigger>
+                      <TooltipPopup side="top">{mainStatus}</TooltipPopup>
+                    </Tooltip>
+                  )}
+                  {jumpHint && <Kbd aria-hidden>{jumpHint}</Kbd>}
+                </button>
+              </li>
+            )}
+            {hasDraft && drafts}
             {conversations.map(renderRow)}
             {(moreCount > 0 || older.failed || older.loading || more) && (
               <li>

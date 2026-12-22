@@ -293,6 +293,21 @@ it("lists forks and adopted discussions by their own status and date, scoped to 
   expect(list.discussions).toHaveLength(3);
 });
 
+it("keeps every independent chat available before and after binding a project main chat", () => {
+  const chat = makeThreadFixture({
+    id: ThreadId.make("ordinary"),
+    updatedAt: later,
+    pinnedAt: earlier,
+  });
+  const project = { id: chat.projectId, environmentId: chat.environmentId };
+  const main = { ...chat, id: ThreadId.make("legacy-root"), updatedAt: earlier };
+  expect(listProjectConversations(project, undefined, [chat])).toEqual([chat]);
+  expect(listProjectConversations(project, main.id, [chat, main])).toEqual([chat]);
+  expect(
+    listProjectConversations(project, main.id, [chat, { ...main, archivedAt: later }]),
+  ).toEqual([chat]);
+});
+
 it("lists only ordinary chats beneath the project header", () => {
   const root = makeThreadFixture({ id: ThreadId.make("main"), updatedAt: earlier });
   const worker = makeThreadFixture({

@@ -3356,7 +3356,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       : undefined
                   }
                   mainBound={!!config?.enabled && !!config.rootThreadId}
-                  rowId={rootKey ?? sidebarFolderRowId(member.physicalProjectKey)}
+                  rowId={sidebarFolderRowId(member.physicalProjectKey)}
+                  rootKey={rootKey}
                   active={rootKey !== null && rootKey === routeThreadKey}
                   activityLabel={projectActivityLabel(rootId, projectThreads)}
                   jumpHint={showJumpHints && rootKey ? jumpLabelByKey.get(rootKey) : undefined}
@@ -3390,7 +3391,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     renderThreadRow(
                       thread,
                       sectionByThreadKey.get(threadShellKey(thread)) ?? "active",
-                      rootKey ?? sidebarFolderRowId(member.physicalProjectKey),
+                      sidebarFolderRowId(member.physicalProjectKey),
                     )
                   }
                   drafts={
