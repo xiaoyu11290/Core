@@ -9,8 +9,7 @@ test(
     await t3.project("Research");
     await t3.open();
     const research = screen.getByRole("navigation", "Research");
-    await research.getByRole("button", "Research", { exact: true }).tap();
-    await expect(screen.getByRole("heading", /Research-Core/)).toBeVisible();
+    await expect(screen.getByRole("navigation", "Planning")).toBeVisible();
     await research.getByRole("button", "Project actions").tap();
     await screen.getByRole("button", "Edit project", { exact: true }).tap();
     const instructions = screen.getByRole("textbox", "Project instructions");
@@ -25,7 +24,9 @@ test(
     await expect(screen.getByRole("textbox", "Find models or routing notes")).toBeVisible();
     await app.screenshot("project-notes");
     await screen.getByRole("button", "Main chat & tasks", { exact: true }).tap();
-    await expect(screen.getByRole("radio", "Normal", { exact: true })).toBeVisible();
+    await expect(
+      screen.getByRole("radio", "Environment · As needed", { exact: true }),
+    ).toBeVisible();
     await expect(projectNotes).toBeHidden();
     await app.screenshot("project-rules");
     await models.tap();
