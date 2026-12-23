@@ -3,6 +3,7 @@ import { useGT } from "gt-react";
 import { ChevronDownIcon } from "lucide-react";
 import { createContext, use, useState, type ReactNode } from "react";
 import { useI18n } from "../../i18n/WebI18nContext";
+import { translateWebSource } from "../../i18n/messages";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Textarea } from "../ui/textarea";
@@ -97,7 +98,7 @@ export function ModelNoteInput({
         )}
         {dirty ? (
           <Button size="sm" variant="ghost-muted" disabled={disabled} onClick={discard}>
-            {gt("Discard changes")}
+            {translateWebSource(locale, gt("Discard changes"))}
           </Button>
         ) : (
           saved && (

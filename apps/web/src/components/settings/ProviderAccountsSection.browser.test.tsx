@@ -349,6 +349,7 @@ describe("ProviderAccountsSection", () => {
       .toHaveAttribute("aria-disabled", "true");
     await userEvent.keyboard("{Escape}");
     await expect.element(firstAccountMenu).toHaveFocus();
+    await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
 
     // Move Personal Plus up in backup order
     await userEvent.click(screen.getByRole("button", { name: "Personal Plus 的更多操作" }));
@@ -357,6 +358,7 @@ describe("ProviderAccountsSection", () => {
       instanceId: "codex",
       orderAccountIds: ["codex-backup", "codex-work", "codex-paused"],
     });
+    await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
 
     // Pause Personal Plus
     await userEvent.click(screen.getByRole("button", { name: "Personal Plus 的更多操作" }));

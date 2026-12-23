@@ -146,7 +146,7 @@ describe("searchSettings", () => {
     }
     const spanish = (message: string) => (message === "Word wrap" ? "Ajuste de línea" : message);
     expect(searchSettings("ajuste", ITEMS, spanish).map((item) => item.id)).toEqual(["word-wrap"]);
-    for (const query of ["试分工", "try a task"]) {
+    for (const query of ["试分工", "try a task", "分工示例", "use example"]) {
       expect(searchSettings(query)[0]).toMatchObject({
         id: "core-enabled-models",
         to: "/settings/models",

@@ -387,7 +387,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/models",
     searchTerms: [
       "enable model 可用模型 启用模型 模型选择 模型分工 推理强度 排除模型 已调整",
-      "try a task assignment preview 试分工 分工预览",
+      "try a task assignment preview use example 试分工 分工预览 分工示例",
     ],
   },
   {
@@ -1611,7 +1611,7 @@ const SETTINGS_SEARCH_TITLE_MESSAGES: Readonly<Record<string, string>> = {
   "motion-mode": "动画效果",
   "interaction-style": "交互风格",
   "core-default-model-notes": "默认模型备注",
-  "core-enabled-models": "可用模型",
+  "core-enabled-models": "模型与分工",
   "core-model-notes": "项目模型备注",
   "speech-post-processing": "用模型整理听写草稿",
   "storage-worktrees": "工作树清理",
