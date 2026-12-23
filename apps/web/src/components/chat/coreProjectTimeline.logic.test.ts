@@ -502,6 +502,27 @@ it("keeps short and detailed answers intact and recovers a concise linked result
   );
   expect(fallback).toContain("7 份简报");
   expect(fallback).not.toContain("过程日志");
+  const figures = "升级前平均 19 秒，峰值 82 秒。升级后平均 11 秒，峰值 41 秒。";
+  expect(projectReply(quietChildReceipt, root, [{ ...task, result: figures }], true)).toContain(
+    figures,
+  );
+  const quote = "定稿为“门开了。灯亮了。”";
+  expect(projectReply("", root, [{ ...task, result: quote }], true)).toMatch(/门开了。灯亮了。”$/u);
+  const files = {
+    ...task,
+    result: "已核对。[日程](docs/agenda.pdf) 和 [清单](docs/items.csv)。",
+  };
+  const recovered = projectReply(quietChildReceipt, root, [files], true);
+  expect(recovered.match(/docs\/agenda\.pdf/gu)).toHaveLength(1);
+  expect(recovered).toContain("docs/items.csv");
+  expect(projectReply("只回一行。", root, [files], true)).toBe("只回一行。");
+  const example = {
+    ...task,
+    result:
+      "已处理。[说明](https://example.org/info.md) `[例子](source.txt)` ![图](screen.png) [旧任务](/local/main?projectTask=task%3Aother)。",
+  };
+  const filtered = projectReply("", root, [example], true);
+  expect(filtered).not.toMatch(/\]\(<?(?:https|source|screen)|task%3Aother/u);
   const sameCard = projectReply(
     "",
     root,

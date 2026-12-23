@@ -173,6 +173,10 @@ export function projectDeliveryDetails(result: string | null | undefined) {
     .join("\n");
 }
 
+function endSentence(text: string, zh: boolean) {
+  return !text || /[。！？.!?…][”’」』"']?$/u.test(text) ? text : text + (zh ? "。" : ".");
+}
+
 export function projectResultHighlights(result: string | null | undefined, zh: boolean) {
   const text = result?.trim().replace(/^Requested model [^\n]+\n\n/u, "");
   if (!text || isTaskReceipt(text)) return { outcome: "", pending: "" };
@@ -195,7 +199,7 @@ export function projectResultHighlights(result: string | null | undefined, zh: b
     if (!issue && outcome) continue;
     const summary = reportExcerpt(line);
     if (!summary) continue;
-    const sentence = /[。！？.!?…]$/u.test(summary) ? summary : summary + (zh ? "。" : ".");
+    const sentence = endSentence(summary, zh);
     if (issue) {
       pending = sentence;
       break;
@@ -211,16 +215,16 @@ export function projectReceiptSummary(
   card: string | undefined,
   zh: boolean,
 ) {
+  const text = task.result?.trim();
   const result =
-    task.status === "completed"
+    task.status === "completed" && text && (text.length > 140 || text.includes("\n"))
       ? Object.values(projectResultHighlights(task.result, zh))
           .filter(Boolean)
           .join(zh ? "" : " ")
-      : reportExcerpt(task.result);
+      : reportExcerpt(text);
   const progress = reportExcerpt(task.progress);
   const evidence = result || progress;
-  const detail =
-    evidence && (/[。！？.!?…]$/u.test(evidence) ? evidence : evidence + (zh ? "。" : "."));
+  const detail = endSentence(evidence, zh);
   const subject = card
     ? zh
       ? `${worker} 负责的 ${card}`

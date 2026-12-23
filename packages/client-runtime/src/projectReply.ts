@@ -3,8 +3,17 @@ import {
   type ScopedThreadRef,
   type OrchestrationV2Subagent,
 } from "@t3tools/contracts";
-import { projectReceiptSummary, projectResultHighlights } from "@t3tools/shared/coreTaskText";
+import {
+  codexFileCitationMarkdown,
+  resolveCodexFileCitationLink,
+} from "@t3tools/shared/codexFileCitations";
+import {
+  isTaskReceipt,
+  projectReceiptSummary,
+  projectResultHighlights,
+} from "@t3tools/shared/coreTaskText";
 import { quietChildReceipt } from "@t3tools/shared/coreProjectRole";
+import { parseMarkdownFileLink } from "@t3tools/shared/markdownLinks";
 import { formatThreadLink, parseThreadLinkHref, threadLinkRefs } from "@t3tools/shared/threadLinks";
 import { unified } from "unified";
 import remarkParse from "remark-parse";
@@ -89,6 +98,22 @@ function references(task: Evidence, root: ScopedThreadRef, zh: boolean) {
     ? projectTaskMarkdown(root, coreTaskCardId(task.projectTaskThreadId), task.projectTaskTitle, zh)
     : undefined;
   return { worker, card };
+}
+
+function receiptFiles(task: Evidence) {
+  const result = task.result?.trim();
+  if (!result || task.status !== "completed" || task.remoteChild || isTaskReceipt(result))
+    return [];
+  const files = new Set<string>();
+  for (const { url } of links(result.slice(0, 4096), task)) {
+    if (readProjectTaskHref(url)) continue;
+    const target = parseMarkdownFileLink(url);
+    if (!target || /[\r\n]/u.test(target.path)) continue;
+    const file = resolveCodexFileCitationLink({ path: target.path });
+    if (file) files.add(codexFileCitationMarkdown(file));
+    if (files.size === 3) break;
+  }
+  return [...files];
 }
 
 export function projectReply(
@@ -233,7 +258,9 @@ export function projectReply(
             : "The same worker"
           : ref.worker;
       workers.add(ref.worker);
-      return [projectReceiptSummary(task, worker, card, zh)];
+      const summary = projectReceiptSummary(task, worker, card, zh);
+      if (!hollow || evidence.length > 1) return [summary];
+      return [[summary, ...receiptFiles(task)].join(" ")];
     })
     .join("\n\n");
   return (
