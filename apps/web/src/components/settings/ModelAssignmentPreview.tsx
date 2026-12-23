@@ -3,11 +3,15 @@ import { rankCoreWorkerNotes } from "@t3tools/shared/coreWorkerNotes";
 import { useI18n } from "../../i18n/WebI18nContext";
 import { Textarea } from "../ui/textarea";
 import { Button } from "../ui/button";
+import { Switch } from "../ui/switch";
+import { useModelNoteDrafts } from "./ModelNoteInput";
 
 export interface PreviewNote {
+  id: string;
   instanceId: string;
   model: string;
   note: string;
+  fallback: string;
   label: string;
 }
 
@@ -21,9 +25,22 @@ export function ModelAssignmentPreview({
   const { locale } = useI18n();
   const zh = locale === "zh-CN";
   const [sample, setSample] = useState("");
+  const [includeDrafts, setIncludeDrafts] = useState(true);
+  const drafts = useModelNoteDrafts();
+  const changes = useDeferredValue(drafts);
   const task = useDeferredValue(sample.trim());
-  const pending = task !== sample.trim();
-  const { rows } = task && !pending ? rankCoreWorkerNotes(notes, task) : { rows: [] };
+  const pending = task !== sample.trim() || drafts !== changes;
+  const edited = notes.map((item) => {
+    const draft = changes[item.id];
+    if (draft === undefined) return item;
+    const note = draft.trim() || item.fallback;
+    return note === item.note ? item : { ...item, note };
+  });
+  const draftLabel = zh ? "包含未保存的修改" : "Include unsaved changes";
+  const changed = edited.some((item, i) => item !== notes[i]);
+  const candidates = (includeDrafts ? edited : notes).filter((item) => item.note);
+  const canTry = changed || candidates.length > 0;
+  const { rows } = task ? rankCoreWorkerNotes(candidates, task) : { rows: [] };
   const first = rows[0];
   const matches = first?.reason ? rows.filter((r) => r.score === first.score) : [];
   const reasons = {
@@ -39,15 +56,25 @@ export function ModelAssignmentPreview({
       className="grid min-w-0 gap-2 rounded-lg border border-border/70 p-3"
     >
       <p className="text-xs leading-relaxed text-muted-foreground">
-        {!notes.length
+        {!canTry
           ? zh
-            ? "先给已启用的模型保存一条分工备注，再来试试。"
-            : "Save a note for an enabled model to try a task."
+            ? "先给已启用的模型写一条分工备注，草稿也能试。"
+            : "Write a note for an enabled model to try a task. A draft works too."
           : zh
-            ? "在本地匹配已启用模型的已保存备注，不调用模型。实际派单还会考虑上下文和额度。"
-            : "Matches saved notes for enabled models locally. No model calls. Real assignments also consider context and quota."}
+            ? "本地试排，不调用模型。实际派单使用已保存的备注，还会考虑上下文和额度。"
+            : "Local preview with no model calls. Assignments use saved notes, context and available quota."}
       </p>
-      {notes.length > 0 && (
+      {changed && (
+        <label className="flex w-fit cursor-pointer items-center gap-2 text-xs">
+          <Switch
+            aria-label={draftLabel}
+            checked={includeDrafts}
+            onCheckedChange={setIncludeDrafts}
+          />
+          {draftLabel}
+        </label>
+      )}
+      {canTry && (
         <Textarea
           aria-label={zh ? "测试任务" : "Sample task"}
           placeholder={
@@ -59,8 +86,8 @@ export function ModelAssignmentPreview({
           onChange={(event) => setSample(event.target.value)}
         />
       )}
-      {task && !pending && notes.length > 0 && (
-        <div className="grid gap-2" aria-live="polite">
+      {task && canTry && (
+        <div className="grid gap-2" aria-live="polite" aria-busy={pending}>
           <p className="text-xs font-medium">
             {!matches.length
               ? zh
@@ -75,10 +102,7 @@ export function ModelAssignmentPreview({
                   : "Top match"}
           </p>
           {matches.map(({ item, reason }) => (
-            <div
-              key={JSON.stringify([item.instanceId, item.model])}
-              className="flex items-start gap-2"
-            >
+            <div key={item.id} className="flex items-start gap-2">
               <div className="min-w-0 flex-1 text-sm wrap-anywhere">
                 <div className="flex flex-wrap items-baseline gap-x-2">
                   <span>{item.label}</span>
@@ -91,6 +115,7 @@ export function ModelAssignmentPreview({
               <Button
                 size="xs"
                 variant="ghost-muted"
+                disabled={pending}
                 aria-label={zh ? `查看 ${item.label} 的备注` : `View note for ${item.label}`}
                 onClick={() => onView(item)}
               >

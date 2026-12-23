@@ -183,7 +183,13 @@ it("reveals only shared assignment controls when landing from settings search", 
   await screen.getByRole("button", { name: "Try a task" }).click();
   const preview = screen.getByRole("region", { name: "Assignment preview" });
   await expect.element(preview.getByRole("textbox")).not.toBeInTheDocument();
-  await expect.element(preview.getByText(/Save a note for an enabled model/)).toBeVisible();
+  await screen.getByRole("button", { name: "Default note for Sol", exact: true }).click();
+  await screen.getByRole("textbox", { name: /Sol My note/ }).fill("Reconcile receipts");
+  const task = preview.getByRole("textbox", { name: "Sample task" });
+  await task.fill("receipts");
+  await expect.element(preview.getByText("Reconcile receipts")).toBeVisible();
+  await screen.getByRole("button", { name: "Discard changes", exact: true }).click();
+  await expect.element(task).not.toBeInTheDocument();
 });
 
 it("saves advertised reasoning levels at the selected scope", async () => {
@@ -306,9 +312,23 @@ it("tries a task locally against enabled project notes and can open a match with
     .not.toBeInTheDocument();
   await task.fill("gpt-6.2-sol translate");
   await preview.getByRole("button", { name: "View note for Sol · Codex" }).click();
-  await expect
-    .element(screen.getByRole("textbox", { name: /Sol Project note/ }))
-    .toHaveValue("Review charts for accessibility");
+  const editor = screen.getByRole("textbox", { name: /Sol Project note/ });
+  await expect.element(editor).toHaveValue("Review charts for accessibility");
+  await task.fill("receipts");
+  await editor.fill("Validate bank receipts");
+  const drafts = preview.getByRole("switch", { name: "Include unsaved changes" });
+  await expect.element(drafts).toBeChecked();
+  await expect.element(preview.getByText("Validate bank receipts")).toBeVisible();
+  await drafts.click();
+  await expect.element(preview.getByText("No clear match")).toBeVisible();
+  await expect.element(task).toHaveValue("receipts");
+  await drafts.click();
+  await editor.fill("");
+  await expect.element(preview.getByText("Reconcile receipts for finance")).toBeVisible();
+  await screen.getByRole("button", { name: "Discard changes", exact: true }).click();
+  await expect.element(drafts).not.toBeInTheDocument();
+  await expect.element(editor).toHaveValue("Review charts for accessibility");
+  await expect.element(preview.getByText("No clear match")).toBeVisible();
   await toggle.click();
   await expect.element(preview).not.toBeInTheDocument();
   expect(update).not.toHaveBeenCalled();

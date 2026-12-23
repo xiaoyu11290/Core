@@ -448,6 +448,8 @@ function ModelDirectory({
   const needle = search.trim().toLowerCase();
   const terms = needle.split(/\s+/);
   const phrases = coreGuidancePhrases(terms);
+  const noteId = (instanceId: string, model: string) =>
+    JSON.stringify([projectId, instanceId, model]);
   function routingNote(instanceId: ProviderInstanceId, model: string) {
     const shared = settings.coreModelUsageNotes?.[instanceId]?.[model]?.trim() ?? "";
     const own = project?.modelUsageNotes?.[instanceId]?.[model]?.trim() ?? "";
@@ -474,15 +476,15 @@ function ModelDirectory({
     if (preview && showNotes && enabled && !providerConstraints(provider, true).length) {
       for (const model of provider.models) {
         if (!checked(model)) continue;
-        const { effective } = routingNote(id, model.slug);
-        if (effective) {
-          previewNotes.push({
-            instanceId: id,
-            model: model.slug,
-            label: displayModel(model) + " · " + name,
-            note: effective,
-          });
-        }
+        const { effective, shared } = routingNote(id, model.slug);
+        previewNotes.push({
+          id: noteId(id, model.slug),
+          instanceId: id,
+          model: model.slug,
+          label: displayModel(model) + " · " + name,
+          note: effective,
+          fallback: editingProjectNotes ? shared : "",
+        });
       }
     }
     const models = provider.models.filter((model) => {
@@ -733,10 +735,10 @@ function ModelDirectory({
         {showNotes && preview && (
           <ModelAssignmentPreview
             notes={previewNotes}
-            onView={({ instanceId, model }) => {
+            onView={({ id, instanceId, model }) => {
               setFilter("all");
               setSearch(instanceId + " " + model);
-              setEditing(JSON.stringify([projectId, instanceId, model]));
+              setEditing(id);
             }}
           />
         )}
@@ -804,7 +806,7 @@ function ModelDirectory({
             : undefined;
           const agentSwitch = zh ? `在此项目启用 ${name}` : `Enable ${name} in this project`;
           const renderNote = (model: (typeof models)[number]) => {
-            const key = JSON.stringify([projectId, provider.instanceId, model.slug]);
+            const key = noteId(provider.instanceId, model.slug);
             const hintId = `note-hint-${encodeURIComponent(key)}`;
             const descriptor = coreReasoningDescriptor(model);
             const sharedEffort = coreReasoningSelection(
@@ -1011,7 +1013,7 @@ function ModelDirectory({
               )}
               <ul className="divide-y divide-border/55">
                 {models.map((model) => {
-                  const key = JSON.stringify([projectId, id, model.slug]);
+                  const key = noteId(id, model.slug);
                   const label = displayModel(model);
                   const note = showNotes ? routingNote(id, model.slug) : undefined;
                   const descriptor = showNotes && coreReasoningDescriptor(model);

@@ -15,6 +15,10 @@ export function ModelNoteDrafts({ children }: { children: ReactNode }) {
   return <Drafts value={value}>{children}</Drafts>;
 }
 
+export function useModelNoteDrafts() {
+  return use(Drafts)![0];
+}
+
 export function ModelNoteInput({
   id,
   hintId,
@@ -37,14 +41,17 @@ export function ModelNoteInput({
   const value = drafts[id] ?? saved;
   const dirty = value.trim() !== saved;
 
-  async function save(text: string) {
-    if (disabled || !(await onSave(text))) return;
+  function discard() {
     setDrafts((old) => {
       if (old[id] !== value) return old;
       const next = { ...old };
       delete next[id];
       return next;
     });
+  }
+
+  async function save(text: string) {
+    if (!disabled && (await onSave(text))) discard();
   }
 
   return (
@@ -66,10 +73,21 @@ export function ModelNoteInput({
         <span className="me-auto text-xs tabular-nums text-muted-foreground">
           {value.length} / 240
         </span>
-        {saved && (
-          <Button size="sm" variant="ghost-muted" disabled={disabled} onClick={() => void save("")}>
-            {resetLabel}
+        {dirty ? (
+          <Button size="sm" variant="ghost-muted" disabled={disabled} onClick={discard}>
+            {gt("Discard changes")}
           </Button>
+        ) : (
+          saved && (
+            <Button
+              size="sm"
+              variant="ghost-muted"
+              disabled={disabled}
+              onClick={() => void save("")}
+            >
+              {resetLabel}
+            </Button>
+          )
         )}
         <Button
           size="sm"
