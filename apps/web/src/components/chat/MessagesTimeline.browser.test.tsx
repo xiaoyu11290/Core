@@ -3230,6 +3230,13 @@ it.each([
   ["failed", "连接目标服务器超时。", "执行失败", "重试", ""],
   [
     "completed",
+    "两份文件已核对。[日程](./artifacts/agenda.md) 和 [名单](./artifacts/items.csv)。",
+    "两份文件已核对",
+    "items.csv",
+    "[[core:acknowledged]]",
+  ],
+  [
+    "completed",
     "48 份文件校验通过，未清理源端。",
     "48 份文件",
     "待确认",
@@ -3245,7 +3252,7 @@ it.each([
     ].join("\n\n"),
   ],
 ] as const)(
-  "weaves the exact %s assignment into the main reply",
+  "weaves the exact %s assignment into the main reply (%s)",
   async (status, result, state, action, text) => {
     setup();
     await page.viewport(930, 640);
@@ -3326,6 +3333,7 @@ it.each([
             <MessagesTimeline
               {...baseProps()}
               routeThreadKey={scopedThreadKey(host)}
+              markdownCwd="/workspace"
               timelineEntries={entries}
             />
           </ProjectTaskHistoryContext>
@@ -3333,12 +3341,23 @@ it.each([
       </WebI18nContext>,
       { container },
     );
+    using _panels = {
+      [Symbol.dispose]: () => useRightPanelStore.getState().closeAllSurfaces(host),
+    };
+    const panel = () => useRightPanelStore.getState().byThreadKey[scopedThreadKey(host)];
     await expect.element(screen.getByRole("link", { name: card }).first()).toBeVisible();
     if (import.meta.env.VITE_CAPTURE_CAUSAL === "1")
       await page.screenshot({ path: `node_modules/.cache/task-timeline/report-${status}.png` });
     const reply = container.querySelector('[data-assistant-stage="reply"]')!;
     if (status !== "completed") expect(reply.textContent).toContain(result);
-    if (status === "completed") {
+    const opensFile = status === "completed" && text === "[[core:acknowledged]]";
+    if (opensFile) {
+      for (const file of ["items.csv", "agenda.md"]) {
+        await screen.getByText(file, { exact: true }).click();
+        await vi.waitFor(() => expect(panel()?.activeSurfaceId).toBe(`file:artifacts/${file}`));
+      }
+      expect(container.querySelectorAll("[data-deliverable-file]")).toHaveLength(0);
+    } else if (status === "completed") {
       expect(reply.querySelectorAll("li")).toHaveLength(2);
       expect(reply.textContent).toContain("sha256sum -c SHA256SUMS");
       expect(reply.textContent).toContain("尚未做整机恢复演练");
@@ -3359,18 +3378,14 @@ it.each([
     const worker = reply.querySelector(".project-chat-thread-link")!;
     expect(worker.closest("p")).toBe(reply.querySelector("[data-project-task-link]")!.closest("p"));
     await page.elementLocator(worker).click();
-    expect(useRightPanelStore.getState().byThreadKey[scopedThreadKey(host)]?.activeSurfaceId).toBe(
+    expect(opensFile ? panel()?.pairedDiscussionId : panel()?.activeSurfaceId).toBe(
       `side-chat:${childThreadId}`,
     );
-    expect(
-      useRightPanelStore.getState().byThreadKey[scopedThreadKey(host)]?.surfaces,
-    ).toContainEqual(
+    if (opensFile) expect(panel()?.activeSurfaceId).toBe("file:artifacts/agenda.md");
+    expect(panel()?.surfaces).toContainEqual(
       expect.objectContaining({ threadId: childThreadId, task: { id: "backup", title: card } }),
     );
     await page.elementLocator(reply.querySelector("[data-project-task-link]")!).click();
-    expect(useRightPanelStore.getState().byThreadKey[scopedThreadKey(host)]?.taskActivity?.id).toBe(
-      "task:backup",
-    );
-    useRightPanelStore.getState().closeAllSurfaces(host);
+    expect(panel()?.taskActivity?.id).toBe("task:backup");
   },
 );
