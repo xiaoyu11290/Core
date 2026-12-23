@@ -361,6 +361,59 @@ it("replaces a silent, stripped or tool-only wake once, after the run settles", 
   }
 });
 
+it("summarizes each completed assignment once across repeated wakes, even on the same card", () => {
+  const f = makeStreamingTimelineFixture();
+  const env = EnvironmentId.make("local");
+  const task = {
+    id: NodeId.make("first"),
+    title: "校验",
+    origin: "app_owned",
+    status: "completed",
+    startedAt: null,
+    childThreadId: ThreadId.make("child"),
+    projectTaskThreadId: ThreadId.make("card"),
+    projectTaskTitle: "资料备份",
+    result: "已核对 48 份文件。",
+  } as OrchestrationV2Subagent;
+  const edit = { ...task, id: NodeId.make("revision"), result: "补齐了第 49 份文件。" };
+  const wake = (sequence: number, id: NodeId, text?: string) => {
+    const run = RunId.make("report-" + sequence);
+    const items: OrchestrationV2TurnItem[] = [
+      {
+        ...f.base("wake-" + sequence, run, sequence * 2),
+        type: "notification",
+        summary: "Delivery",
+        outcome: "completed",
+        source: { kind: "delegated_task", taskIds: [id] },
+      },
+    ];
+    if (text !== undefined)
+      items.push({
+        ...f.base("reply-" + sequence, run, sequence * 2 + 1),
+        type: "assistant_message",
+        messageId: MessageId.make("reply-" + sequence),
+        streaming: false,
+        phase: "final_answer",
+        text,
+      });
+    return items.map((item) => ({ item }));
+  };
+  const rows = [
+    ...wake(1, task.id, quietChildReceipt),
+    ...wake(2, task.id, "48 份全部通过。"),
+    ...wake(3, task.id, quietChildReceipt),
+    ...wake(4, task.id),
+    ...wake(5, edit.id),
+    ...wake(6, edit.id, quietChildReceipt),
+  ];
+  const history = projectTaskHistory(rows, undefined, indexProjectAssignments([task, edit]), env);
+  const visible = projectBriefItems(rows, null, env, "zh-CN", history.reports);
+  expect(visible.map(({ item }) => item.type === "assistant_message" && item.text)).toEqual([
+    "48 份全部通过。",
+    expect.stringContaining("第 49 份文件"),
+  ]);
+});
+
 it("replaces only the matching dispatch when the final sentence already names its worker", () => {
   const f = makeStreamingTimelineFixture();
   const env = EnvironmentId.make("local");

@@ -440,10 +440,6 @@ export function projectBriefItems<T extends Pick<OrchestrationV2ProjectedTurnIte
   const candidates = new Map<RunId | null, TurnItemId>();
   const replies = new Set<TurnItemId>();
   const finalAnswers = new Map<RunId | null, TurnItemId>();
-  const latestReport = new Map<
-    string,
-    { index: number; id: TurnItemId; tasks: readonly NodeId[] }
-  >();
   for (const [index, { item }] of rows.entries()) {
     if (item.type === "user_message") {
       if (
@@ -478,21 +474,6 @@ export function projectBriefItems<T extends Pick<OrchestrationV2ProjectedTurnIte
       if (item.phase === "final_answer") finalAnswers.set(item.runId, item.id);
       if (item.phase === undefined || item.phase === "final_answer") {
         candidates.set(item.runId, item.id);
-        const report = item.runId && reports?.get(item.runId);
-        const cards = report?.taskCards;
-        if (
-          cards &&
-          !item.streaming &&
-          item.text.trim() &&
-          item.text.trim() !== quietChildReceipt
-        ) {
-          for (const card of cards)
-            latestReport.set(card.id, {
-              index,
-              id: item.id,
-              tasks: report.source.taskIds,
-            });
-        }
       }
     } else if (item.type === "subagent" && item.origin === "app_owned") {
       tasks.set(item.subagentId, item);
@@ -565,6 +546,21 @@ export function projectBriefItems<T extends Pick<OrchestrationV2ProjectedTurnIte
   for (const id of finalAnswers.values()) replies.add(id);
 
   const answered = new Set<RunId>();
+  // Reserve real replies before synthesizing missing ones. Revisions share a card, not an assignment.
+  const reported = new Set<NodeId>();
+  function claimSummary(report: ProjectReport) {
+    const ids = report.source.taskIds;
+    if (
+      !ids.length ||
+      report.question ||
+      report.stageOnly ||
+      !report.evidence?.every((task) => task?.status === "completed")
+    )
+      return true;
+    if (ids.every((id) => reported.has(id))) return false;
+    for (const id of ids) reported.add(id);
+    return true;
+  }
   const dispatchCopy = new Map<TurnItemId, string>();
   const inlineWorkers = new Map<RunId, Set<string>>();
   for (const { item } of rows) {
@@ -577,11 +573,13 @@ export function projectBriefItems<T extends Pick<OrchestrationV2ProjectedTurnIte
     )
       continue;
     answered.add(item.runId);
+    const report = reports?.get(item.runId);
+    if (report && item.text.trim() && item.text.trim() !== quietChildReceipt) claimSummary(report);
     const dispatched = byRun.get(item.runId);
     if (
       environmentId &&
       dispatched &&
-      !reports?.has(item.runId) &&
+      !report &&
       !completions.has(item.runId) &&
       (item.text.includes("#core-") ||
         item.text.includes("?projectTask=") ||
@@ -648,16 +646,6 @@ export function projectBriefItems<T extends Pick<OrchestrationV2ProjectedTurnIte
           receipt.taskIds.length &&
           (report?.userCommentOnly ||
             (report?.stageOnly && evidence.every((task) => task?.status === "completed")) ||
-            (report?.taskCards?.length &&
-              report.taskCards.every((card) => {
-                const last = latestReport.get(card.id);
-                return (
-                  last &&
-                  last.index > index &&
-                  replies.has(last.id) &&
-                  receipt.taskIds.every((id) => last.tasks.includes(id))
-                );
-              })) ||
             receipt.taskIds.every((id) => {
               const task = tasks.get(id);
               return (
@@ -665,7 +653,8 @@ export function projectBriefItems<T extends Pick<OrchestrationV2ProjectedTurnIte
                 (task.childConversation === "direct" ||
                   task.childConversation === "active_exchange")
               );
-            }))
+            }) ||
+            (report && !claimSummary(report)))
         )
           return [];
         const targets = new Map<string, ProjectReportTarget>();
@@ -768,6 +757,7 @@ export function projectBriefItems<T extends Pick<OrchestrationV2ProjectedTurnIte
             return [];
           if (item.runId !== activeRunId && !report.pending) {
             answered.add(item.runId);
+            if (!claimSummary(report)) return [];
             const reply: Reply = {
               ...item,
               type: "assistant_message",
