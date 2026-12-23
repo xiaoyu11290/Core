@@ -5,11 +5,11 @@
 
 把目标告诉 Core 的主对话。它会参考你给模型写的备注，拆分任务、推荐执行者，再把回报汇总给你。你可以在开工前换模型，也可以直接找负责某个文件的 AI 接着改。
 
-**Core 0.4.2** · [Apple Silicon Mac 下载](https://github.com/xiaoyu11290/Core/releases/download/v0.4.2/Core-0.4.2-arm64.dmg) · [Windows x64 下载](https://github.com/xiaoyu11290/Core/releases/download/v0.4.2/Core-0.4.2-x64.exe) · [更新日志](CHANGELOG.md) · [English](README.md)
+**Core 0.4.3** · [Apple Silicon Mac 下载](https://github.com/xiaoyu11290/Core/releases/download/v0.4.3/Core-0.4.3-arm64.dmg) · [Windows x64 下载](https://github.com/xiaoyu11290/Core/releases/download/v0.4.3/Core-0.4.3-x64.exe) · [Android 1.3.1 下载（ARM64）](https://github.com/xiaoyu11290/Core/releases/download/v0.4.3/Core-1.3.1-arm64-v8a.apk) · [更新日志](CHANGELOG.md) · [English](README.md)
 
 > **Core 目前是测试版。** 欢迎反馈安装、Agent 接入和项目导入中遇到的问题。[报告问题](https://github.com/xiaoyu11290/Core/issues/new?template=bug_report.yml) · [提出建议](https://github.com/xiaoyu11290/Core/issues/new?template=feature_request.yml)
 
-从 **4.0.0** 升级时，请手动下载上面的 **0.4.2** 安装包并覆盖安装。旧版误用了更大的版本号。
+从 **4.0.0** 升级时，请手动下载上面的 **0.4.3** 安装包并覆盖安装。旧版误用了更大的版本号。
 
 [![三个 AI 怎么一起干活？点击观看 Core 4.0 的 60 秒演示](docs/media/core-4/cover-v4-h.webp)](https://34.96.185.80/#watch)
 

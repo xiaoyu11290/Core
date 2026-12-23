@@ -12,10 +12,14 @@ for tool in node java keytool openssl "$tools/aapt" "$tools/zipalign" "$tools/ap
 done
 
 export NODE_ENV=production APP_VARIANT=production T3CODE_ANDROID_PERSONAL=1 T3CODE_IOS_PERSONAL_TEAM=0
-export T3CODE_MOBILE_VERSION="${T3CODE_MOBILE_VERSION:-1.3.0}" T3CODE_MOBILE_VERSION_CODE="${T3CODE_MOBILE_VERSION_CODE:-133}"
+export T3CODE_MOBILE_VERSION="${T3CODE_MOBILE_VERSION:-1.3.1}" T3CODE_MOBILE_VERSION_CODE="${T3CODE_MOBILE_VERSION_CODE:-134}"
 export EXPO_PUBLIC_APP_LOCALE=zh-CN EXPO_PUBLIC_CORE_MOBILE=1
 export EXPO_NO_TELEMETRY=1 EXPO_NO_TYPESCRIPT_SETUP=1 EXPO_NO_GIT_STATUS=1
-source scripts/personal-relay.sh
+if [[ "${CORE_ANDROID_PUBLIC:-0}" == "1" ]]; then
+  export EXPO_PUBLIC_CORE_RELAY_ORIGIN="" EXPO_PUBLIC_CORE_RELAY_UNTIL=""
+else
+  source scripts/personal-relay.sh
+fi
 
 node_modules/.bin/expo prebuild --platform android --no-install
 grep -q "applicationId 'app.coreworkbench.mobile'" android/app/build.gradle || fail "安卓应用标识不符。"

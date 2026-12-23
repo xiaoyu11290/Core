@@ -21,10 +21,16 @@ if (APP_VARIANT === "community" || isPersonalRelease) {
 }
 const appVersion =
   repoEnv.T3CODE_MOBILE_VERSION?.trim() ||
-  (isPersonalRelease ? "1.3.0" : APP_VARIANT === "community" ? "0.1.10-zh.1" : "2.3.0");
+  (isAndroidPersonalBuild
+    ? "1.3.1"
+    : isPersonalRelease
+      ? "1.3.0"
+      : APP_VARIANT === "community"
+        ? "0.1.10-zh.1"
+        : "2.3.0");
 const androidVersionCode = Number.parseInt(
   isAndroidPersonalBuild
-    ? (repoEnv.T3CODE_MOBILE_VERSION_CODE?.trim() ?? "133")
+    ? (repoEnv.T3CODE_MOBILE_VERSION_CODE?.trim() ?? "134")
     : APP_VARIANT === "community"
       ? (repoEnv.T3CODE_MOBILE_VERSION_CODE?.trim() ?? "1000418")
       : "1",

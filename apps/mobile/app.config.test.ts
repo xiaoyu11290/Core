@@ -140,8 +140,8 @@ it("packages Core for Android without inheriting a store identity, OTA channel o
   vi.stubEnv("EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY", "example");
   const config = await loadConfig("production");
   expect(config.android?.package).toBe("app.coreworkbench.mobile");
-  expect(config.android?.versionCode).toBe(133);
-  expect(config.version).toBe("1.3.0");
+  expect(config.android?.versionCode).toBe(134);
+  expect(config.version).toBe("1.3.1");
   expect(config.android?.googleServicesFile).toBeUndefined();
   expect(config.android?.intentFilters ?? []).toHaveLength(0);
   expect(config.updates).toEqual({ enabled: false, checkAutomatically: "NEVER" });

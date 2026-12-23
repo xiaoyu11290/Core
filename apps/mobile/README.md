@@ -20,9 +20,9 @@ open ios/Core.xcworkspace
 
 ### 安装到 Android
 
-将签名后的 `Core-1.3.0-arm64-v8a.apk` 传到 ARM64 手机，在「文件」里打开并按系统提示安装。覆盖安装使用同一签名即可保留已配对的电脑。iPhone 和安卓需要分别生成配对链接。
+将签名后的 [Core-1.3.1-arm64-v8a.apk](https://github.com/xiaoyu11290/Core/releases/download/v0.4.3/Core-1.3.1-arm64-v8a.apk) 传到 ARM64 手机，在「文件」里打开并按系统提示安装。覆盖安装使用同一签名即可保留已配对的电脑。iPhone 和安卓需要分别生成配对链接。
 
-在 Mac 上从源码构建需要 Node.js、仓库依赖、JDK 17、Android SDK 平台 37.0、Build Tools 37.0.0 和项目指定的 NDK、CMake。设置 `ANDROID_HOME` 后在 `apps/mobile` 运行 `vp run android:personal`。脚本会重新生成个人版 `android` 工程并把 APK 放到「下载」目录。请妥善备份 `~/Library/Application Support/Core-Android` 内的个人签名文件，勿随安装包分发。日后升级需增大 `T3CODE_MOBILE_VERSION_CODE`，更新 `T3CODE_MOBILE_VERSION`。
+在 Mac 上从源码构建需要 Node.js、仓库依赖、JDK 17、Android SDK 平台 37.0、Build Tools 37.0.0 和项目指定的 NDK、CMake。设置 `ANDROID_HOME` 后在 `apps/mobile` 运行 `vp run android:personal`。公开分发时使用 `CORE_ANDROID_PUBLIC=1 vp run android:personal`，避免写入本机个人中继地址。脚本会重新生成个人版 `android` 工程并把 APK 放到「下载」目录。请妥善备份 `~/Library/Application Support/Core-Android` 内的个人签名文件，勿随安装包分发。日后升级需增大 `T3CODE_MOBILE_VERSION_CODE`，更新 `T3CODE_MOBILE_VERSION`。
 
 ### 连接电脑
 
