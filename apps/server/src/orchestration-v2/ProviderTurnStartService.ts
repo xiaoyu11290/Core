@@ -251,7 +251,12 @@ export const layer: Layer.Layer<
     const coordinatorSettings = yield* ServerSettings.ServerSettingsService;
     const acceptedProjectIndexes = new Map<
       string,
-      { memory?: ProjectMemoryReceipt; directoryContent?: string; taskScope: string | null }
+      {
+        memory?: ProjectMemoryReceipt;
+        directoryContent?: string;
+        taskScope: string | null;
+        taskContext?: string;
+      }
     >();
     const restoreMissingWorktree = yield* makeRestoreMissingWorktree;
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
@@ -1421,7 +1426,7 @@ export const layer: Layer.Layer<
               assignment,
               reports,
             )
-          : "";
+          : undefined;
       const directoryKey = (nativeId: string | null | undefined) =>
         nativeId
           ? JSON.stringify([
@@ -1538,7 +1543,12 @@ export const layer: Layer.Layer<
               .pipe(Effect.orElseSucceed(() => undefined))
           : undefined;
       const prepareBrief = (key: string | undefined, index = makeIndex(key)) => {
-        const previousDirectory = acceptedBrief(key)?.directoryContent;
+        const previous = acceptedBrief(key);
+        const previousDirectory = previous?.directoryContent;
+        const taskUpdate =
+          taskContext === undefined || taskContext === previous?.taskContext
+            ? ""
+            : taskContext || (previous?.taskContext ? "旧任务简报已移除，以本轮要求为准。" : "");
         return {
           text: projectTurnText(
             coordinator && {
@@ -1560,7 +1570,7 @@ export const layer: Layer.Layer<
               workerBranch,
               showIndex,
               preparedIndex: {
-                text: [index?.text, taskContext].filter(Boolean).join("\n"),
+                text: [index?.text, taskUpdate].filter(Boolean).join("\n"),
                 routingBrief,
                 roster,
                 workerProfiles,
@@ -2575,6 +2585,7 @@ export const layer: Layer.Layer<
                         ...old,
                         taskScope,
                         ...(brief.index ? { memory: brief.index.receipt } : {}),
+                        ...(taskContext === undefined ? {} : { taskContext }),
                         ...(directoryContent === undefined ? {} : { directoryContent }),
                       });
                       if (acceptedProjectIndexes.size > 128)

@@ -2628,7 +2628,7 @@ effectIt.effect(
         contextFixture: { reports },
       });
       const initial = h.projection();
-      h.setProjection({
+      const workerTurn: OrchestrationV2ThreadProjection = {
         ...initial,
         thread: {
           ...initial.thread,
@@ -2639,14 +2639,50 @@ effectIt.effect(
             coreTaskRole: "worker",
           },
         },
-        runs: initial.runs.map((r) => ({
-          ...r,
-          projectTaskThreadId: ThreadId.make("card-A"),
-          delegatedTaskId: followup.id,
-        })),
-      });
-      yield* h.start;
-      const prompt = h.startTurn.mock.calls[0]?.[0].message.text;
+      };
+      yield* Effect.gen(function* () {
+        const service = yield* ProviderTurnStart.ProviderTurnStartServiceV2;
+        const settings = yield* ServerSettings.ServerSettingsService;
+        const setNext = (next: string) => {
+          const brief = { goal: "检查对账误差", stage: "核对", next };
+          return settings.updateSettings({
+            projectCoordinators: {
+              [initial.thread.projectId]: {
+                taskBriefs: { "task:card-A": brief, "task:card-B": brief },
+              },
+            },
+          });
+        };
+        const start = (card: string) => {
+          h.setProjection({
+            ...workerTurn,
+            runs: workerTurn.runs.map((run) => ({
+              ...run,
+              projectTaskThreadId: ThreadId.make(card),
+              delegatedTaskId: card === "card-A" ? followup.id : NodeId.make(card),
+            })),
+          });
+          return service.start({ threadId: worker, runId: workerTurn.runs.at(-1)!.id });
+        };
+        yield* setNext("对齐采购表中的列名");
+        yield* start("card-A");
+        yield* start("card-A");
+        yield* setNext("核对税后合计");
+        h.startTurn.mockImplementationOnce(() => Effect.die("refused"));
+        yield* Effect.exit(start("card-A"));
+        yield* start("card-A");
+        yield* start("card-B");
+        yield* settings.updateSettings({
+          projectCoordinators: {
+            [initial.thread.projectId]: { taskBriefs: { "task:card-B": null } },
+          },
+        });
+        yield* start("card-B");
+        yield* start("card-B");
+      }).pipe(Effect.provide(h.layer));
+      const [prompt, same, refused, changed, otherCard, removed, empty] =
+        h.startTurn.mock.calls.map(([turn]) => turn.message.text);
+      expect(prompt).toContain("对齐采购表中的列名");
       expect(prompt).toContain("账本修订");
       expect(prompt).toContain("请只改第三列，其他不动。");
       expect(prompt).toContain("For visual explanations in chat");
@@ -2655,6 +2691,17 @@ effectIt.effect(
       expect(prompt).toContain("本卡专有账本");
       expect(prompt).not.toContain("另一卡私有账本");
       expect(prompt).toContain("核对导入账本");
+      expect(same).not.toContain("对齐采购表中的列名");
+      expect(same).toContain("请只改第三列，其他不动。");
+      expect(same).toContain("只讨论选项时不修改");
+      expect(refused).toContain("核对税后合计");
+      expect(changed).toBe(refused);
+      expect(otherCard).toContain("核对税后合计");
+      expect(otherCard).toContain("另一卡私有账本");
+      expect(otherCard).not.toContain("本卡专有账本");
+      expect(removed).toContain("旧任务简报已移除");
+      expect(removed).not.toContain("核对税后合计");
+      expect(empty).not.toContain("旧任务简报已移除");
     }),
 );
 
