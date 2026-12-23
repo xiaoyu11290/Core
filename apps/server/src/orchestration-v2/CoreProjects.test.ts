@@ -2517,6 +2517,35 @@ it.effect(
         [owner],
       );
 
+      yield* sql`INSERT INTO orchestration_v2_projection_runs
+        (run_id,thread_id,ordinal,provider,status,requested_at,completed_at,payload_json)
+        VALUES ('worker-limit',${owner},1,'codex','failed',${at},${at},
+          '{"rootNodeId":"worker-root","projectTaskThreadId":"archive-12"}')`;
+      yield* sql`INSERT INTO orchestration_v2_projection_turn_items
+        (turn_item_id,thread_id,run_id,node_id,ordinal,type,status,updated_at,payload_json)
+        VALUES ('worker-error',${owner},'worker-limit','worker-root',1,'error','failed',${at},
+          '{"failure":{"class":"usage_limit"}}')`;
+      const reviewNext = { independent: true, projectTaskThreadId: ThreadId.make("archive-10") };
+      const limited = yield* gate.taskRouting(threadId, review);
+      assert.isUndefined(newCoreTaskIssue(limited, reviewNext));
+      assert.include(newCoreTaskIssue(limited, { independent: true }) ?? "", "额度");
+      assert.include(
+        newCoreTaskIssue(limited, {
+          independent: true,
+          projectTaskThreadId: ThreadId.make("archive-12"),
+        }) ?? "",
+        "额度",
+      );
+      for (const scope of [{ projectTaskThreadId: "archive-10" }, {}]) {
+        yield* sql`UPDATE orchestration_v2_projection_runs
+          SET payload_json = ${JSON.stringify({ ...scope, rootNodeId: "worker-root" })}
+          WHERE run_id = 'worker-limit'`;
+        assert.include(
+          newCoreTaskIssue(yield* gate.taskRouting(threadId, review), reviewNext) ?? "",
+          "额度",
+        );
+      }
+
       yield* addMessage("review-correction", review, "user", "2026-10-03T10:00:05.000Z");
       yield* sql`UPDATE orchestration_v2_projection_runs
         SET payload_json = '{"userMessageId":"review-correction"}' WHERE run_id = ${review}`;

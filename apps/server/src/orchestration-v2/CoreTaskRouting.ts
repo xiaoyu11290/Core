@@ -18,7 +18,7 @@ export interface CoreTaskOwner {
   readonly threadId: ThreadId;
   readonly title: string;
   readonly projectTaskThreadId?: ThreadId;
-  readonly waitingForQuotaChoice?: true;
+  readonly waitingForQuotaChoice?: { readonly projectTaskThreadId: ThreadId | null };
 }
 
 export interface CoreTaskRouting {
@@ -154,7 +154,7 @@ export const readCoreTaskRouting = Effect.fn("CoreTaskRouting.read")(function* (
   const rows = yield* sql<{
     readonly steering: number;
     readonly revision: string;
-    readonly quota_choice: number;
+    readonly quota_choice: string | null;
     readonly owns_current_run: number | null;
     readonly continuing_dispatch: number | null;
     readonly pending_task_input: number;
@@ -250,8 +250,10 @@ export const readCoreTaskRouting = Effect.fn("CoreTaskRouting.read")(function* (
         WHERE s.thread_id = ${threadId} AND s.run_id = ${runId} AND s.origin = 'app_owned'
         ORDER BY s.started_at DESC, s.rowid DESC LIMIT 1
       ) AS continuing_dispatch,
-      owners.priority > 0 AND EXISTS (
-        SELECT 1 FROM orchestration_v2_projection_runs r
+      -- A reused worker may be waiting on a different card. An unscoped failure still blocks.
+      CASE WHEN owners.priority > 0 THEN (
+        SELECT coalesce(json_extract(r.payload_json, '$.projectTaskThreadId'), '')
+        FROM orchestration_v2_projection_runs r
         WHERE r.run_id = (
           SELECT latest.run_id FROM orchestration_v2_projection_runs latest
           WHERE latest.thread_id = owners.thread_id AND latest.status <> 'queued'
@@ -263,7 +265,7 @@ export const readCoreTaskRouting = Effect.fn("CoreTaskRouting.read")(function* (
             AND error.node_id IS json_extract(r.payload_json, '$.rootNodeId')
           ORDER BY error.updated_at DESC, error.ordinal DESC, error.turn_item_id DESC LIMIT 1
         ) = 'usage_limit'
-      ) AS quota_choice
+      ) END AS quota_choice
     FROM current_request CROSS JOIN latest_input
     LEFT JOIN owners ON owners.priority = (SELECT MAX(priority) FROM owners)
     ORDER BY owners.updated_at DESC, owners.thread_id
@@ -310,7 +312,15 @@ export const readCoreTaskRouting = Effect.fn("CoreTaskRouting.read")(function* (
               threadId: ThreadId.make(row.child_thread_id),
               title: row.title,
               ...(row.card_key ? { projectTaskThreadId: ThreadId.make(row.card_key) } : {}),
-              ...(row.quota_choice === 1 ? { waitingForQuotaChoice: true as const } : {}),
+              ...(row.quota_choice !== null
+                ? {
+                    waitingForQuotaChoice: {
+                      projectTaskThreadId: row.quota_choice
+                        ? ThreadId.make(row.quota_choice)
+                        : null,
+                    },
+                  }
+                : {}),
             },
           ]
         : [],
@@ -407,7 +417,15 @@ export function newCoreTaskIssue(
   const limit = dispatchLimitIssue(context, options.detail);
   if (limit) return limit;
   if (!context?.owners.length) return;
-  if (context.owners.some((owner) => owner.waitingForQuotaChoice))
+  if (
+    context.owners.some(
+      ({ waitingForQuotaChoice: choice }) =>
+        choice &&
+        (!choice.projectTaskThreadId ||
+          !options.projectTaskThreadId ||
+          choice.projectTaskThreadId === options.projectTaskThreadId),
+    )
+  )
     return "子任务已达到额度上限，正在等待用户选择恢复方式。";
   if (context.steering && !(options.independent && options.specialistHandoff))
     return `这是当前工作的引导更新。请把新要求用 t3_thread_send 发给对应负责人：${describeOwners(context.owners)}。需要另起一项工作时，请让用户从主会话发送新任务。`;
