@@ -9,7 +9,9 @@ import {
 import { coreReasoningDescriptor } from "@t3tools/shared/coreModelGuidance";
 import { Fragment, useMemo, useState } from "react";
 import { Alert, Text, TextInput, View } from "react-native";
+import { modelNoteExamples } from "@t3tools/client-runtime/coreModelNoteExamples";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/models";
+import { Menu } from "../../components/ui/Menu";
 import { buildModelOptions, type ModelOption } from "../../lib/modelOptions";
 import { useEnvironmentServerConfig } from "../../state/entities";
 import { useCoreSettingsWriter } from "./coreQueries";
@@ -304,6 +306,7 @@ function ModelEditor({
   const saved = modelNotes(config.settings, project.id, model);
   const [base] = useState(() => saved[scope]);
   const [draft, setDraft] = useState(base);
+  const examples = modelNoteExamples("zh-CN", base.note, draft.note);
   const here = scope === "project";
   const dirty = modelNotePatch(project.id, model.selection, scope, base, draft);
   const conflict = base.note !== saved[scope].note || base.effort !== saved[scope].effort;
@@ -386,9 +389,26 @@ function ModelEditor({
           placeholderTextColor={c.subtle}
           style={[ui.body, { minHeight: 100, color: c.text }]}
         />
-        <Text style={[ui.meta, { color: c.muted, textAlign: "right" }]}>
-          {draft.note.length} / 240
-        </Text>
+        <View style={ui.row}>
+          {enabled && !conflict && examples.length > 0 && (
+            <Menu
+              accessibilityLabel="分工示例"
+              accessibilityRole="button"
+              actions={examples.map(({ id, label }) => ({ id, title: label }))}
+              onPressAction={({ nativeEvent }) => {
+                const example = examples.find(({ id }) => id === nativeEvent.event);
+                if (example) setDraft({ ...draft, note: example.note });
+              }}
+            >
+              <View style={[ui.center, { minHeight: 44 }]}>
+                <Text style={[ui.meta, { color: c.action }]}>分工示例</Text>
+              </View>
+            </Menu>
+          )}
+          <Text style={[ui.grow, ui.meta, { color: c.muted, textAlign: "right" }]}>
+            {draft.note.length} / 240
+          </Text>
+        </View>
       </Group>
       {levels.length ? (
         <View>

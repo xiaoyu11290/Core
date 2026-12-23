@@ -3,6 +3,10 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./coreModelNoteExamples": {
+      "types": "./src/coreModelNoteExamples.ts",
+      "default": "./src/coreModelNoteExamples.ts"
+    },
     "./coreProjectTimeline": {
       "types": "./src/coreProjectTimeline.ts",
       "default": "./src/coreProjectTimeline.ts"

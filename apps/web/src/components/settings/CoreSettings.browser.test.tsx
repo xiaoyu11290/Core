@@ -164,6 +164,7 @@ it("saves the worker confirmation time for the selected project", async () => {
 });
 
 it("reveals only shared assignment controls when landing from settings search", async () => {
+  update.mockReset();
   projectScope.mockReturnValue(false);
   await using screen = await render(<CoreSettings modelsOnly />, {
     router: "/#core-default-model-notes",
@@ -184,12 +185,24 @@ it("reveals only shared assignment controls when landing from settings search", 
   const preview = screen.getByRole("region", { name: "Assignment preview" });
   await expect.element(preview.getByRole("textbox")).not.toBeInTheDocument();
   await screen.getByRole("button", { name: "Default note for Sol", exact: true }).click();
-  await screen.getByRole("textbox", { name: /Sol My note/ }).fill("Reconcile receipts");
+  const examples = screen.getByRole("button", { name: "Use example" });
+  await examples.click();
+  await screen.getByRole("menuitem", { name: "Writing and translation" }).click();
   const task = preview.getByRole("textbox", { name: "Sample task" });
+  await task.fill("Translate the article");
+  await expect.element(preview.getByText("Top match")).toBeVisible();
+  await examples.click();
+  await screen.getByRole("menuitem", { name: "Code and reasoning" }).click();
+  await expect.element(preview.getByText("No clear match")).toBeVisible();
+  await task.fill("Debug the Python function");
+  await expect.element(preview.getByText("Top match")).toBeVisible();
+  await screen.getByRole("textbox", { name: /Sol My note/ }).fill("Reconcile receipts");
+  await expect.element(examples).not.toBeInTheDocument();
   await task.fill("receipts");
   await expect.element(preview.getByText("Reconcile receipts")).toBeVisible();
   await screen.getByRole("button", { name: "Discard changes", exact: true }).click();
   await expect.element(task).not.toBeInTheDocument();
+  expect(update).not.toHaveBeenCalled();
 });
 
 it("saves advertised reasoning levels at the selected scope", async () => {
@@ -313,6 +326,14 @@ it("tries a task locally against enabled project notes and can open a match with
   await task.fill("gpt-6.2-sol translate");
   await preview.getByRole("button", { name: "View note for Sol · Codex" }).click();
   const editor = screen.getByRole("textbox", { name: /Sol Project note/ });
+  await expect.element(editor).toHaveValue("Review charts for accessibility");
+  await screen.getByRole("button", { name: "Use example" }).click();
+  await screen.getByRole("menuitem", { name: "Research and data" }).click();
+  await task.fill("Extract fields from the records");
+  await expect
+    .element(preview.getByRole("button", { name: "View note for Sol · Codex" }))
+    .toBeVisible();
+  await screen.getByRole("button", { name: "Discard changes", exact: true }).click();
   await expect.element(editor).toHaveValue("Review charts for accessibility");
   await task.fill("receipts");
   await editor.fill("Validate bank receipts");
