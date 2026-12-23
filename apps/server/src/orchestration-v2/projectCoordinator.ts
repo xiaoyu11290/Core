@@ -5,6 +5,7 @@ import {
   quietChildReceipt,
 } from "@t3tools/shared/coreProjectRole";
 import { rankCoreWorkerNotes } from "@t3tools/shared/coreWorkerNotes";
+import { stripDispatchRole } from "@t3tools/shared/coreTaskText";
 import {
   indexLine,
   projectDeliveryRevision,
@@ -497,6 +498,35 @@ export function projectMainRequest(text: string) {
   return "本轮用户请求：\n" + text;
 }
 
+// Only the opening instruction can opt into a shorter briefing. Examples and pasted
+// material below it do not change how the worker is briefed or which tools it can use.
+function requestsAnswerWithoutTools(text: string) {
+  const [line] = stripDispatchRole(text)
+    .replace(/^(?:派单说明[：:]|Dispatch:)[^\r\n]{0,240}\r?\n\s*/iu, "")
+    .split(/\r?\n/u, 1);
+  if (!line || line.length > 240) return false;
+  let noTools = false;
+  let answer = false;
+  for (const part of line.split(/[，,。.!！；;]/u)) {
+    const clause = part.trim().replace(/^(?:本轮|这次|本次|请|please\s+)/iu, "");
+    if (!clause) continue;
+    if (
+      /^(?:(?:不要|不用|不|别|勿|禁止|无需|不得)(?:调用|使用|用|执行)?(?:任何)?工具|(?:(?:do not|don't|never) (?:use|call)|without|no) (?:any )?tools)$/iu.test(
+        clause,
+      )
+    )
+      noTools = true;
+    else if (
+      /^(?:(?:仅|只)(?:需|要)?(?:回答|回复|答复|输出|返回|给出)|(?:严格)?(?:遵守|按照?)[^。]{0,24}格式|(?:reply|return|respond|answer|output) (?:with )?(?:only|just)\b|only (?:reply|return|respond|answer|output)\b)/iu.test(
+        clause,
+      )
+    )
+      answer = true;
+    else if (!clause.startsWith("只读")) return false;
+  }
+  return noTools && answer;
+}
+
 interface ProjectTurnContext {
   readonly kind?: "request" | "event" | "delivery";
   readonly previous?: ReadonlyArray<OrchestrationV2Subagent>;
@@ -564,8 +594,9 @@ export function projectTurnText(
       ? (preparedIndex ??
         prepareProjectIndex(config, previous, text, undefined, reusableChildThreads))
       : undefined;
+  const projectRules = config.instructions?.trim() && "项目要求：\n" + config.instructions.trim();
   const shared = [
-    config.instructions?.trim() && "项目要求：\n" + config.instructions.trim(),
+    projectRules,
     !reviewingDelivery &&
       thread.interactionMode !== "plan" &&
       `独立产物存入工作区 ${CORE_PROJECT_ARTIFACTS_DIRECTORY}/，交付实际链接。用户指定路径优先，修订沿用原文件，源码遵循项目结构。`,
@@ -583,6 +614,16 @@ export function projectTurnText(
       routingText,
       "一项工作由一人执行并自查。只拆能独立交付或确需独立验证的部分。同一文件一人写。用 t3_thread_send 续办，用户指定的模型和范围逐级传递。",
       ...shared,
+      text,
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+  if (child && !reviewingDelivery && requestsAnswerWithoutTools(text))
+    return [
+      "你是本项任务的执行者。逐项完成本轮分工并做必要核验。遵守只读要求，不扩展范围或转派。按指定格式直接回复，未指定时简述结果和重要限制。",
+      directDiscussion,
+      projectRules,
+      index?.text,
       text,
     ]
       .filter(Boolean)

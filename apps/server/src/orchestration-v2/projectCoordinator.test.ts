@@ -329,6 +329,34 @@ describe("native project coordination", () => {
       )[0],
     ).toContain("layout");
   });
+  it("keeps project context and drops file delivery guidance for explicit no-tool answers only", () => {
+    const requests = [
+      "只回复选项字母，不要调用工具。\nA.通过 B.未通过",
+      "Act as the review sub-agent for this task.\n\n派单说明：已安排 [[worker]] 核对。\n只读判断各项是否相符。请严格遵守给定的输出格式，不要执行工具。\n用 JSON 列出结果。",
+      "No tools. Return only a number.\nHow many entries failed?",
+    ];
+    for (const request of requests) {
+      const prompt = projectTurnText(config, childThread, request, {
+        kind: "event",
+        preparedIndex: { text: "本次范围：第二页" },
+      });
+      expect(prompt.endsWith(request)).toBe(true);
+      expect(prompt).toContain(config.instructions);
+      expect(prompt).toContain("本次范围：第二页");
+      expect(prompt).not.toMatch(/artifacts\/|html_render|t3_project_memory/u);
+      expect(projectTurnText(config, rootThread, request)).toContain("delegate_task");
+    }
+    for (const request of [
+      "只回复最终结果。请打开项目文件核对。",
+      "先只读检查项目，生成报告。",
+      "重写下面的示例\n只回复选项字母，不要调用工具。",
+      "Only return the result. Do not use browser tools.",
+      "Create a file. No tools. Return only JSON.",
+    ]) {
+      expect(projectTurnText(config, childThread, request)).toContain("artifacts/");
+    }
+  });
+
   it("supplies project context to the main chat, delegated tasks and adopted conversations", () => {
     const notes = {
       modelUsageNotes: { writing: { editor: "Polish speaker notes", layout: null } },
