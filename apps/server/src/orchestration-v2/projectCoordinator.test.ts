@@ -100,6 +100,33 @@ describe("native project coordination", () => {
       "请用gpt-6.2完成",
     );
     expect(dotted.split("\n")[0]).toContain('"gpt-6.2"');
+    const people = {
+      "gpt-6.3-astra": "编程、修复代码",
+      "gpt-6.2-sol": "查证、资料检索",
+      "gemini-4-neon": "翻译与写作",
+      "kimi-k2.7-code": "数学推理",
+    };
+    for (const [request, first] of [
+      ["把这篇文章翻译成中文，这次交给 Astra。", "gpt-6.3-astra"],
+      ["不要用 Astra，请让 Sol 修复代码。", "gpt-6.2-sol"],
+      ["请用 Gemini 4 Neon 查找来源。", "gemini-4-neon"],
+      ["Assign this to Neon. Fix the code.", "gemini-4-neon"],
+      ["@Sol 把它翻译成英文。", "gpt-6.2-sol"],
+      ["请翻译这段话，例如“请让 Astra 来”。", "gemini-4-neon"],
+      ["把“请让 gpt-6.3-astra 负责”翻译成英语。", "gemini-4-neon"],
+      ["请让“Astra”负责翻译。", "gpt-6.3-astra"],
+      ["Use code to translate this text.", "gemini-4-neon"],
+      ["请翻译报错并保留 hello@astra.example。", "gemini-4-neon"],
+    ] as const) {
+      expect(workerNoteDirectory({ people }, undefined, request).split("\n")[0], request).toContain(
+        first,
+      );
+    }
+    for (const choice of ["不用 Neon", "不要使用 Neon", "别让 @Neon 负责", "禁用 Neon"]) {
+      const avoid = workerNoteDirectory({ people }, undefined, choice + "，翻译此段。");
+      expect(avoid.split("\n")[0], choice).not.toContain("gemini-4-neon");
+      expect(avoid).toContain("gemini-4-neon");
+    }
     expect(workerNoteDirectory({}, {}, "Build the frontend and slides", true)).toBe("");
     const experiment = workerNoteDirectory(
       { pool: { layout: "海报设计", scientist: "论文与科研" } },

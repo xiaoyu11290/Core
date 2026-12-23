@@ -691,6 +691,7 @@ export function coreRoutingRequest(text: string) {
   )
     action = "搜索";
   return {
+    sample,
     positive,
     prose,
     topics,

@@ -38,13 +38,34 @@ export function providerConstraints(
 export const WORKER_DIRECTORY_BYTES = 1536;
 const encoder = new TextEncoder();
 
+function outsideQuotedInstructions(text: string) {
+  return text.replace(/“[^”\n]*”|「[^」\n]*」|"[^"\n]*"/gu, (quote) => {
+    const id = quote.slice(1, -1);
+    return /^[a-z][a-z0-9._/-]*$/iu.test(id) ? id : " ";
+  });
+}
+
+function namedWorkers(sample: string) {
+  const names = new Map<string, "prefer" | "avoid">();
+  const text = outsideQuotedInstructions(sample.toLowerCase());
+  for (const [, negative, englishNegative, name] of text.matchAll(
+    /(?:(不要|别|请勿|不|禁止|禁)?(?:交给|交由|派给|指定|让|使用|(?<!调)用)|\b(?:(do not |don't |never )(?:use|ask)|assign (?:this |it )?to|delegate to|use (?:the )?model|ask)\s+|(?<![\w.+-])@)\s*[`@]?([a-z][a-z0-9]*(?:[._/-][a-z0-9]+)*(?: \d+(?:\.\d+)* [a-z]+)?)(?![a-z0-9_-])/gu,
+  )) {
+    if (name && name.length >= 3)
+      names.set(name.replaceAll(" ", "-"), negative || englishNegative ? "avoid" : "prefer");
+  }
+  return names;
+}
+
 export function rankCoreWorkerNotes<T extends { instanceId: string; model: string; note: string }>(
   notes: Iterable<T>,
   request: string,
   canSearch = false,
   byteSize: (text: string) => number = (text) => encoder.encode(text).byteLength,
 ) {
-  const { positive: needle, prose, topics, actionPattern } = coreRoutingRequest(request);
+  const { sample, positive, prose, topics, actionPattern } = coreRoutingRequest(request);
+  const needle = outsideQuotedInstructions(positive);
+  const names = namedWorkers(sample);
   const terms = new Set<string>();
   for (const [word] of coreRoutingText(prose).matchAll(
     /[\p{Script=Han}]+|(?:(?!\p{Script=Han})[\p{L}\d_.-])+/gu,
@@ -92,11 +113,17 @@ export function rankCoreWorkerNotes<T extends { instanceId: string; model: strin
       ? coreAssignmentTopics(body).filter((group) => topics.includes(group)).length
       : 0;
     const exact = keywords.reduce((n, matches) => n + Number(matches(body)), 0);
-    const byModel = mentions(model);
+    const slug = model.toLowerCase();
+    const direct = names.get(slug);
+    const alias =
+      names.size && !direct ? slug.split(/[./_-]/u).find((part) => names.has(part)) : undefined;
+    const choice = direct ?? (alias && names.get(alias));
+    const byModel = direct === "prefer" || mentions(model);
     const byProvider = mentions(instanceId);
     const byAction = actionPattern?.test(body);
+    const modelScore = byModel ? 1000 + Math.min(90, model.length) : choice === "prefer" ? 350 : 0;
     const score =
-      (byModel ? 1000 + Math.min(90, model.length) : 0) +
+      (choice === "avoid" ? -2000 : modelScore) +
       (byProvider ? 200 : 0) +
       (byAction ? 20 : 0) +
       4 * matched +
@@ -106,17 +133,20 @@ export function rankCoreWorkerNotes<T extends { instanceId: string; model: strin
     if (byteSize(row) > WORKER_DIRECTORY_BYTES - 128) continue;
     if (candidates.length === 12 && score < candidates[11]!.score) continue;
     const i = candidates.findIndex((old) => old.score < score);
-    const reason = byModel
-      ? "model"
-      : byProvider
-        ? "provider"
-        : byAction
-          ? "action"
-          : matched
-            ? "topic"
-            : exact
-              ? "keyword"
-              : null;
+    const reason =
+      choice === "avoid"
+        ? null
+        : byModel || choice === "prefer"
+          ? "model"
+          : byProvider
+            ? "provider"
+            : byAction
+              ? "action"
+              : matched
+                ? "topic"
+                : exact
+                  ? "keyword"
+                  : null;
     candidates.splice(i < 0 ? candidates.length : i, 0, { item, score, row, reason });
     if (candidates.length > 12) candidates.pop();
   }
