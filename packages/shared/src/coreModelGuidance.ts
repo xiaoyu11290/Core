@@ -554,7 +554,7 @@ export function coreGuidanceMatches(note: string, term: string) {
 const requestedActions = [
   [
     "编程",
-    /(?:重?写|开发|实现|修改|重构|修复)[^，。！？\n]{0,24}(?:代码|程序|脚本|函数|组件|接口|算法|bug)|\b(?:implement|refactor|debug|(?:write|build|create|fix|rewrite)\b[^.!?\n]{0,40}\b(?:function|script|code|program|class|component|bug|utility))\b/iu,
+    /(?:重?写|开发|实现|修改|重构|修复|改成|改为)[^，。！？\n]{0,24}(?:代码|程序|脚本|函数|组件|接口|算法|bug)|\b(?:implement|refactor|debug|(?:write|build|create|fix|rewrite)\b[^.!?\n]{0,40}\b(?:function|script|code|program|class|component|bug|utility))\b/iu,
   ],
   ["翻译", /翻译|译[成为]|英译中|中译英|翻成\p{Script=Han}{1,6}[语文]|\btranslate\b/iu],
   [
@@ -567,10 +567,13 @@ const requestedActions = [
   ],
   [
     "格式转换",
-    /(?:整理|排|列|拆|转(?:换)?|存|导出|输出|录入)[成为到]?\s*(?:[一两三四\d]+[张个份列行]\s*)?(?:表格|列表|清单|表(?=$|[，。！？、\s])|\b(?:jsonl?|csv|tsv|xml|ya?ml|xlsx?|markdown)\b)|\b(?:convert|format|export|turn)\b[^\n.!?]{0,48}\b(?:to|into|as) (?:an? )?(?:jsonl?|csv|tsv|xml|ya?ml|xlsx?|markdown|table)\b/iu,
+    /(?:各放|各占|分别占)\s*[一两三四五六七八九十\d]+\s*[列行]|(?:整理|排|列|拆|转(?:换)?|存|导出|输出|录入)[成为到]?\s*(?:[一两三四\d]+[张个份列行]\s*)?(?:表格|列表|清单|表(?=$|[，。！？、\s])|\b(?:jsonl?|csv|tsv|xml|ya?ml|xlsx?|markdown)\b)|\b(?:convert|format|export|turn)\b[^\n.!?]{0,48}\b(?:to|into|as) (?:an? )?(?:jsonl?|csv|tsv|xml|ya?ml|xlsx?|markdown|table)\b/iu,
   ],
-  ["提取", /提取|抽取|抽出|照录|逐字录入|原样摘录|\bextract\b/iu],
-  ["分类", /分类|归类|\b(?:classify|categorize)\b/iu],
+  ["提取", /提取|抽取|抽出|照录|逐字录入|摘录|\bextract\b/iu],
+  [
+    "分类",
+    /分类|归类|分成[^，。！？\n]{0,32}[两二三四五六七八九十\d]类|\b(?:classify|categorize)\b/iu,
+  ],
   [
     "搜索",
     /联网|查证|查找|检索|搜索|搜集|查(?:一下|资料)|公开资料|找出.{0,8}(?:来源|链接)|\b(?:search (?:for|the web)|look up|find sources|who (?:is|are|was|were|wrote)|when (?:was|did|were)|where (?:is|was|are|were))\b/iu,
@@ -583,7 +586,10 @@ const requestedActions = [
     "写作",
     /撰写|起草|创作|写(?:一|篇|个|封|份|段|首|出|下|文|稿)|\b(?:write|compose|draft|craft)\b/iu,
   ],
-  ["数学", /求解|计算(?!机)|求.{0,8}(?:概率|面积|长度)|\b(?:calculate|solve|compute)\b/iu],
+  [
+    "数学",
+    /求解|计算(?!机)|算一下|算出|求.{0,8}(?:概率|面积|长度)|\b(?:calculate|solve|compute)\b/iu,
+  ],
 ] as const;
 
 function requestedAction(lead: string) {
@@ -619,6 +625,12 @@ function questionQuantityCount(text: string) {
   return quantities?.length ?? 0;
 }
 
+function omitExcludedWork(clause: string) {
+  // A constraint can be followed by the actual request without a comma.
+  const next = clause.search(/的(?:前提|情况)下|只(?:需|要|做|写|查|把|整理|提取|翻译)/u);
+  return next < 0 ? " " : " " + clause.slice(next);
+}
+
 // Rank the requested operation above the subject of quoted or attached material.
 export function coreRoutingRequest(text: string) {
   const unfenced = text.replace(/(```|~~~)[\s\S]*?(?:\1|$)/gu, "\n");
@@ -629,8 +641,8 @@ export function coreRoutingRequest(text: string) {
   const positive = sample
     .toLowerCase()
     .replace(
-      /(?:不需要|不要(?!只)|无需|不必|不用|请勿|\b(?:do not|don't|without)\b)[^，。！？；,;\n.!?]*/giu,
-      " ",
+      /(?:不需要|不要(?!只)|无需|不必|不用|请勿|不(?:计算(?!机)|做|写|改|解题|推导|翻译|联网|提取)|(?<![分识区])别(?:用|让|做|写|改|算|查|搜|翻译)|\b(?:do not|don't|without)\b)[^，。！？；,;\n.!?]*/giu,
+      omitExcludedWork,
     );
   const prose = positive.replace(/`[^`\n]+`/gu, " ");
   const lead = (
