@@ -5,11 +5,11 @@
 
 把目标告诉 Core 的主对话。它会参考你给模型写的备注，拆分任务、推荐执行者，再把回报汇总给你。你可以在开工前换模型，也可以直接找负责某个文件的 AI 接着改。
 
-**Core 0.4.3** · [Apple Silicon Mac 下载](https://github.com/xiaoyu11290/Core/releases/download/v0.4.3/Core-0.4.3-arm64.dmg) · [Windows x64 下载](https://github.com/xiaoyu11290/Core/releases/download/v0.4.3/Core-0.4.3-x64.exe) · [Android 1.3.1 下载（ARM64）](https://github.com/xiaoyu11290/Core/releases/download/v0.4.3/Core-1.3.1-arm64-v8a.apk) · [更新日志](CHANGELOG.md) · [English](README.md)
+**Core 0.4.3** · [Apple Silicon Mac 下载](https://github.com/xiaoyu11290/Core/releases/download/v0.4.3/Core-0.4.3-arm64.dmg) · [Android 1.3.1 下载（ARM64）](https://github.com/xiaoyu11290/Core/releases/download/v0.4.3/Core-1.3.1-arm64-v8a.apk) · [更新日志](CHANGELOG.md) · [English](README.md)
 
 > **Core 目前是测试版。** 欢迎反馈安装、Agent 接入和项目导入中遇到的问题。[报告问题](https://github.com/xiaoyu11290/Core/issues/new?template=bug_report.yml) · [提出建议](https://github.com/xiaoyu11290/Core/issues/new?template=feature_request.yml)
 
-从 **4.0.0** 升级时，请手动下载上面的 **0.4.3** 安装包并覆盖安装。旧版误用了更大的版本号。
+Windows 用户请继续使用 [0.4.2 x64 安装包](https://github.com/xiaoyu11290/Core/releases/download/v0.4.2/Core-0.4.2-x64.exe)。从 **4.0.0** 升级时，请按平台手动下载并覆盖安装。
 
 [![三个 AI 怎么一起干活？点击观看 Core 4.0 的 60 秒演示](docs/media/core-4/cover-v4-h.webp)](https://34.96.185.80/#watch)
 
@@ -61,14 +61,14 @@
 
 ## 下载和开始使用
 
-1. 打开[最新发行版](https://github.com/xiaoyu11290/Core/releases/latest)。在 **Assets** 中，Apple Silicon Mac 选 `-arm64.dmg`，Windows x64 选 `-x64.exe`。
+1. 在本页顶部下载对应平台的安装包。Apple Silicon Mac 选 `-arm64.dmg`，Windows x64 选 `-x64.exe`。要用 Android 手机连接电脑，请查看[手机配对指南](apps/mobile/README.md)。
 2. 在 Mac 上打开 DMG，把 **Core** 拖入「应用程序」。在 Windows 上运行 EXE 安装包。首次打开 Core 前，请先在本机安装并登录至少一个支持的编程 Agent，例如 Codex 或 Claude Code。
 3. 选择「查看可导入的项目」，确认要导入的项目和会话。如果想先填写分工偏好，选择「模型与备注」。之后也可以到「设置 → Agent 接入」管理连接。
 4. 打开项目文件夹，点击侧栏项目名进入主对话，写下任务和验收条件，例如「做一个新品预约页，在 375 px 宽的手机上也能填写并提交表单」。
 
 ### 更新 Core
 
-Core 会优先从镜像检查更新，镜像每 30 分钟同步一次。Windows 可在应用内下载并安装。Mac 用户点击「下载 Mac 安装包」，打开 DMG 后手动安装。如果镜像尚未同步或暂时不可用，可以直接从 [GitHub 最新发行版](https://github.com/xiaoyu11290/Core/releases/latest) 下载。
+Core 会优先从镜像检查更新，镜像每 30 分钟同步一次。Windows 可在应用内下载并安装。Mac 用户点击「下载 Mac 安装包」，打开 DMG 后手动安装。如果镜像尚未同步或暂时不可用，可以直接从 [GitHub 发行列表](https://github.com/xiaoyu11290/Core/releases) 下载。
 
 ## 测试版与反馈
 

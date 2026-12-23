@@ -5,11 +5,11 @@
 
 Tell the main chat what you want to achieve. Core uses your model notes to suggest who should do each task, then brings the results back for review. You can change the assignments before work starts or follow up with the agent responsible for a particular file.
 
-**Core 0.4.3** · [Download for Apple Silicon Mac](https://github.com/xiaoyu11290/Core/releases/download/v0.4.3/Core-0.4.3-arm64.dmg) · [Download for Windows x64](https://github.com/xiaoyu11290/Core/releases/download/v0.4.3/Core-0.4.3-x64.exe) · [Download Android 1.3.1 (ARM64)](https://github.com/xiaoyu11290/Core/releases/download/v0.4.3/Core-1.3.1-arm64-v8a.apk) · [Changelog](CHANGELOG.md) · [简体中文](README.zh-CN.md)
+**Core 0.4.3** · [Download for Apple Silicon Mac](https://github.com/xiaoyu11290/Core/releases/download/v0.4.3/Core-0.4.3-arm64.dmg) · [Download Android 1.3.1 (ARM64)](https://github.com/xiaoyu11290/Core/releases/download/v0.4.3/Core-1.3.1-arm64-v8a.apk) · [Changelog](CHANGELOG.md) · [简体中文](README.zh-CN.md)
 
 > **Core is in beta.** We’d love feedback on installation, agent connections, and project imports. [Report a bug](https://github.com/xiaoyu11290/Core/issues/new?template=bug_report.yml) · [Share an idea](https://github.com/xiaoyu11290/Core/issues/new?template=feature_request.yml)
 
-If you have **4.0.0**, download **0.4.3** above and install it over the existing app. The previous release used an incorrect, higher version number.
+Windows users can continue using [0.4.2 for x64](https://github.com/xiaoyu11290/Core/releases/download/v0.4.2/Core-0.4.2-x64.exe). If you have **4.0.0**, download the installer for your platform and install it over the existing app.
 
 [![Watch three AI agents work together in a 60-second Core 4.0 demo](docs/media/core-4/cover-v4-h.webp)](https://34.96.185.80/?cc=en#watch)
 
@@ -61,14 +61,14 @@ Keep preferences you use everywhere as defaults. Override them for an individual
 
 ## Download and get started
 
-1. Open the [latest Core release](https://github.com/xiaoyu11290/Core/releases/latest). Under **Assets**, download `-arm64.dmg` for Apple Silicon Mac or `-x64.exe` for Windows x64.
+1. Download the installer at the top of this page. Choose `-arm64.dmg` for Apple Silicon Mac or `-x64.exe` for Windows x64. For Android, see the [mobile pairing guide](apps/mobile/README.md).
 2. On Mac, open the DMG and drag **Core** into **Applications**. On Windows, run the EXE installer. Before opening Core, install and sign in to at least one supported coding agent, such as Codex or Claude Code.
 3. Choose **Review projects** to select the local projects and conversations to import. Choose **Models and notes** to add your preferences first. You can manage connections later in **Settings → Agent connections**.
 4. Open your project folder and select its name in the sidebar to enter the main chat. Give it a task with a clear acceptance check, for example “Build a product reservation page and check that the form works on a 375 px wide screen.”
 
 ### Updating Core
 
-Core checks a download mirror that syncs every 30 minutes. On Windows, download and install updates in the app. On Mac, choose **Download Mac installer** and open the DMG to install the update. If the mirror is offline or still syncing, download the [latest release on GitHub](https://github.com/xiaoyu11290/Core/releases/latest).
+Core checks a download mirror that syncs every 30 minutes. On Windows, download and install updates in the app. On Mac, choose **Download Mac installer** and open the DMG to install the update. If the mirror is offline or still syncing, download the [GitHub releases](https://github.com/xiaoyu11290/Core/releases).
 
 ## Beta and feedback
 
