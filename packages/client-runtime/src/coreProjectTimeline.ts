@@ -547,18 +547,22 @@ export function projectBriefItems<T extends Pick<OrchestrationV2ProjectedTurnIte
 
   const answered = new Set<RunId>();
   // Reserve real replies before synthesizing missing ones. Revisions share a card, not an assignment.
-  const reported = new Set<NodeId>();
+  const reported = new Set<string>();
   function claimSummary(report: ProjectReport) {
     const ids = report.source.taskIds;
-    if (
-      !ids.length ||
-      report.question ||
-      report.stageOnly ||
-      !report.evidence?.every((task) => task?.status === "completed")
-    )
-      return true;
-    if (ids.every((id) => reported.has(id))) return false;
-    for (const id of ids) reported.add(id);
+    if (!ids.length || report.question || report.stageOnly) return true;
+    const keys: string[] = [];
+    for (const [i, id] of ids.entries()) {
+      const agent = report.evidence?.[i];
+      if ((agent ?? tasks.get(id))?.status !== "completed") return true;
+      if (!agent?.projectTaskThreadId && (report.taskCards?.length ?? 0) > 1) return true;
+      const card = agent?.projectTaskThreadId
+        ? coreTaskCardId(agent.projectTaskThreadId)
+        : report.taskCards?.[0]?.id;
+      keys.push(JSON.stringify([id, card]));
+    }
+    if (keys.every((key) => reported.has(key))) return false;
+    for (const key of keys) reported.add(key);
     return true;
   }
   const dispatchCopy = new Map<TurnItemId, string>();

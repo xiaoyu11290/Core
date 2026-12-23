@@ -254,14 +254,14 @@ describe("V2 session presentation", () => {
       runId: followUpRun,
       text: "Both results are ready.",
     };
-    const withReport = (card: string, streaming = false) => {
+    const withReport = (card: string, streaming = false, worker: typeof task = task) => {
       const report = (id: string) => ({
         source: { kind: "delegated_task" as const, taskIds: [taskId] },
         targets: [],
         taskCards: [{ id, title: id }],
       });
       return projectBriefItems(
-        rows([task, notice, quietReply, { ...secondReport, streaming }]),
+        rows([worker, notice, quietReply, { ...secondReport, streaming }]),
         streaming ? followUpRun : null,
         EnvironmentId.make("local"),
         "en",
@@ -273,6 +273,7 @@ describe("V2 session presentation", () => {
     };
     expect(withReport("other")).toContain(quietReply.id);
     expect(withReport("work", true)).toContain(quietReply.id);
+    expect(withReport("work", false, { ...task, status: "failed" })).toContain(quietReply.id);
     expect(withReport("work")).not.toContain(quietReply.id);
     expect(withReport("work")).toContain(secondReport.id);
     const longReport = (suffix: string) => ({
