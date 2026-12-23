@@ -1121,6 +1121,7 @@ export const WINDOWS_TRAY_ICON_EXTRA_RESOURCE = {
   from: "apps/desktop/prod-resources/icon.ico",
   to: "icon.ico",
 } as const;
+const MAC_TRAY_ICONS = ["CoreTemplate.png", "CoreTemplate@2x.png"] as const;
 export const WSL_RUNTIME_ARCHIVE_NAME = "wsl-runtime.tar.gz";
 export const WSL_RUNTIME_ARCHIVE_HASH_NAME = `${WSL_RUNTIME_ARCHIVE_NAME}.sha256`;
 export const WSL_RUNTIME_ARCHIVE_EXTRA_RESOURCE = {
@@ -2587,6 +2588,12 @@ const stageMacIcons = Effect.fn("build-desktop-artifact.stageMacIcons")(function
 
   const iconPngPath = path.join(stageResourcesDir, "icon.png");
   const iconIcnsPath = path.join(stageResourcesDir, "icon.icns");
+  for (const name of MAC_TRAY_ICONS) {
+    yield* fs.copyFile(
+      path.join(path.dirname(sourcePng), name),
+      path.join(stageResourcesDir, name),
+    );
+  }
 
   yield* runCommand(ChildProcess.make({})`sips -z 512 512 ${sourcePng} --out ${iconPngPath}`, {
     label: "sips mac icon",
@@ -2871,6 +2878,9 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       : { asarUnpack: ["**/node_modules/@transcribe-cpp/**/*.{dylib,so,so.*}"] }),
     extraResources: [
       ...DESKTOP_EXTRA_RESOURCES,
+      ...(platform === "mac"
+        ? MAC_TRAY_ICONS.map((name) => ({ from: `apps/desktop/prod-resources/${name}`, to: name }))
+        : []),
       ...(platform === "linux" ? LINUX_CAPTURE_EXTRA_RESOURCES : []),
       ...(platform === "linux" ? LINUX_BROWSER_SECRET_EXTRA_RESOURCES : []),
       ...(platform === "win"
