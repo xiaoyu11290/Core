@@ -68,7 +68,7 @@ Keep preferences you use everywhere as defaults. Override them for an individual
 
 ### Updating Core
 
-Core checks a download mirror that syncs every 30 minutes. On Windows, download and install updates in the app. On Mac, choose **Download Mac installer** and open the DMG to install the update. If the mirror is offline or still syncing, download the [GitHub releases](https://github.com/xiaoyu11290/Core/releases).
+Stable desktop builds check the update manifests for your platform on the mirror and GitHub. Core prefers the mirror when the installers match. If the latest release skips your platform, Core looks for the most recent stable release with an installer for it. On Windows, download and install updates in the app. On Mac, choose **Download Mac installer** and open the DMG to install the update. If the mirror is offline or still syncing, download the [GitHub releases](https://github.com/xiaoyu11290/Core/releases).
 
 ## Beta and feedback
 

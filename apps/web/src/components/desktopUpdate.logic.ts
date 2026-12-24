@@ -206,11 +206,17 @@ export function getDesktopUpdateDisabledReason(
 }
 
 export function getDesktopUpdateIdleTooltip(
-  state: Pick<DesktopUpdateState, "enabled" | "status" | "message"> | null,
+  state:
+    | (Pick<DesktopUpdateState, "enabled" | "status" | "message"> &
+        Partial<Pick<DesktopUpdateState, "errorContext">>)
+    | null,
   t: WebTranslate = translateEnglish,
   managedDenial?: string,
 ) {
   const disabledReason = getDesktopUpdateDisabledReason(state, t, managedDenial);
+  if (!disabledReason && state?.status === "error" && state.errorContext === "check") {
+    return { title: t("desktopUpdate.checkError"), detail: state.message };
+  }
   return disabledReason
     ? { title: t("desktopUpdate.unavailable"), detail: disabledReason }
     : { title: t("desktopUpdate.check"), detail: null };

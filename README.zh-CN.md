@@ -68,7 +68,7 @@ Windows 用户请继续使用 [0.4.2 x64 安装包](https://github.com/xiaoyu112
 
 ### 更新 Core
 
-Core 会优先从镜像检查更新，镜像每 30 分钟同步一次。Windows 可在应用内下载并安装。Mac 用户点击「下载 Mac 安装包」，打开 DMG 后手动安装。如果镜像尚未同步或暂时不可用，可以直接从 [GitHub 发行列表](https://github.com/xiaoyu11290/Core/releases) 下载。
+Core 桌面稳定版会按平台核对镜像和 GitHub 的更新清单。两边安装包一致时优先使用镜像。如果最新发布没有当前平台的安装包，Core 会查找最近可用的正式版。Windows 可在应用内下载并安装。Mac 用户点击「下载 Mac 安装包」，打开 DMG 后手动安装。如果镜像尚未同步或暂时不可用，可以直接从 [GitHub 发行列表](https://github.com/xiaoyu11290/Core/releases) 下载。
 
 ## 测试版与反馈
 

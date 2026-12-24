@@ -135,6 +135,15 @@ describe("managed desktop update presentation", () => {
   });
 
   it("retains normal localized tooltips when no policy refuses updates", () => {
+    expect(
+      getDesktopUpdateIdleTooltip(
+        { ...baseState, status: "error", errorContext: "check", message: "offline" },
+        zh,
+      ),
+    ).toEqual({
+      title: "无法检查更新",
+      detail: "offline",
+    });
     expect(getDesktopUpdateDisabledReason(null)).toBeNull();
     expect(getDesktopUpdateDisabledReason(baseState, zh, undefined)).toBeNull();
     expect(getDesktopUpdateIdleTooltip(baseState, undefined, undefined)).toEqual({

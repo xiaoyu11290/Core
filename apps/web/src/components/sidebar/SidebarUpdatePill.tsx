@@ -395,7 +395,7 @@ function SidebarUpdateControl() {
     const appCheck = bridge
       .checkForUpdate()
       .then((result) => {
-        if (result.checked) return;
+        if (result.checked && result.state.status !== "error") return;
         toastManager.add(
           stackedThreadToast({
             type: "error",
