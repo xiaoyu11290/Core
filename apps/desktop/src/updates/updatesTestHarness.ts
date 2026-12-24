@@ -23,6 +23,7 @@ import * as DesktopUpdates from "./DesktopUpdates.ts";
 export const flushCallbacks = Effect.yieldNow;
 
 export interface UpdatesHarnessOptions {
+  readonly readFeed?: ElectronUpdater.ElectronUpdater["Service"]["readFeed"];
   readonly checkedVersion?: string | null;
   readonly canDownload?: boolean;
   readonly checkForUpdates?: Effect.Effect<
@@ -52,6 +53,7 @@ export interface UpdatesHarnessOptions {
 }
 
 export function makeHarness(options: UpdatesHarnessOptions = {}) {
+  const feedReads: string[] = [];
   const openedUrls: unknown[] = [];
   let checkCount = 0;
   let quitAndInstallCount = 0;
@@ -100,6 +102,11 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
         fullChangelog = value;
       }),
     setDisableDifferentialDownload: () => options.setDisableDifferentialDownload ?? Effect.void,
+    readFeed: (url) =>
+      Effect.suspend(() => {
+        feedReads.push(url);
+        return options.readFeed?.(url) ?? Effect.die("Unexpected feed request");
+      }),
     canDownload: () => Effect.succeed(options.canDownload ?? true),
     checkForUpdates: Effect.sync(() => {
       checkCount += 1;
@@ -340,6 +347,7 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
 
   return {
     layer,
+    feedReads,
     openedUrls,
     checkCount: () => checkCount,
     quitAndInstalls: () => quitAndInstallCount,

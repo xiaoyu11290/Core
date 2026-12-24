@@ -110,6 +110,36 @@ describe("SidebarUpdatePill release notes", () => {
     expect(notice).toHaveBeenCalledTimes(1);
   });
 
+  it("reports a failed check even when the updater accepted the request", async () => {
+    const failed = {
+      ...nightlyUpdate([]),
+      status: "error" as const,
+      availableVersion: null,
+      errorContext: "check" as const,
+      message: "Feed unavailable",
+    };
+    setup(failed);
+    const previous = Object.getOwnPropertyDescriptor(window, "desktopBridge");
+    Object.defineProperty(window, "desktopBridge", {
+      configurable: true,
+      value: { checkForUpdate: async () => ({ checked: true, state: failed }) },
+    });
+    using _restore = {
+      [Symbol.dispose]() {
+        if (previous) Object.defineProperty(window, "desktopBridge", previous);
+        else Reflect.deleteProperty(window, "desktopBridge");
+      },
+    };
+    await using screen = await render(<SidebarUpdatePill />);
+    using notice = vi.spyOn(toastManager, "add");
+    await screen.getByRole("button").click();
+    await vi.waitFor(() =>
+      expect(notice).toHaveBeenCalledWith(
+        expect.objectContaining({ type: "error", description: "Feed unavailable" }),
+      ),
+    );
+  });
+
   it("opens releases for a manual build and keeps the button disabled for a policy denial", async () => {
     const manual = {
       ...nightlyUpdate([]),
