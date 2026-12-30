@@ -57,8 +57,13 @@ jobs:
           path: ${{ steps.package_cache_path.outputs.path }}
           key: windows-tests-packages-v1-${{ hashFiles('pnpm-lock.yaml') }}
 
-      - name: Install
-        run: vp install
+      - name: Install from the locked dependency graph
+        run: vp install --frozen-lockfile
+
+      - name: Confirm frozen lockfile stayed unchanged
+        shell: pwsh
+        run: |
+          git diff --exit-code HEAD -- pnpm-lock.yaml
 
       - name: Ensure Electron runtime is installed
         if: inputs.package == '' || inputs.package == 'apps/desktop'

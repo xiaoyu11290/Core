@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "contractVersion": 1,
+  "contractFrozen": true,
+  "deliverables": ["patch", "report"],
+  "acceptance": ["focused tests pass"],
+  "artifacts": ["packages/contracts/src/taskContract.ts"],
+  "retry": {"maxAttempts": 2, "on": ["transient", "conflict"]},
+  "freeze": {"version": 1, "status": "frozen", "frozen": true, "frozenAt": 10, "frozenBy": "core"},
+  "worktreePolicy": "isolated",
+  "worktreeReason": "conflicting_code_changes",
+  "proposalApproval": {"status": "approved", "required": true, "proposalId": "proposal-1", "approvedBy": "core", "approvedAt": 11},
+  "integrationReadiness": {"status": "pending", "required": true, "checks": ["types"], "evidence": ["fixture"]},
+  "reviewGate": {"status": "pending", "required": true},
+  "responsibility": {"scope": ["contract boundary"], "outOfScope": ["provider adapters"], "owner": "core"}
+}

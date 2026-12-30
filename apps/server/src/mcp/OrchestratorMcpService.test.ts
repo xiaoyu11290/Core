@@ -5794,6 +5794,13 @@ describe("OrchestratorMcpService thread stop", () => {
                   }))[0]!;
             const request = {
               ...args,
+              contract: {
+                version: 1 as const,
+                deliverables: ["implementation patch"],
+                acceptance: ["focused test passes"],
+                artifacts: ["src/main.ts"],
+                retry: { maxAttempts: 2, on: ["transient"] as const },
+              },
               ...(card ? { sourceCardId: card.cardId } : {}),
               ...(scenario === "batch-card"
                 ? { projectTaskThreadId: ThreadId.make(card!.cardId) }
@@ -5809,6 +5816,12 @@ describe("OrchestratorMcpService thread stop", () => {
                   independentWork: {
                     deliverable: "Checklist",
                     reason: "independent_review" as const,
+                  },
+                  contract: {
+                    version: 1 as const,
+                    deliverables: ["review checklist"],
+                    acceptance: ["review evidence recorded"],
+                    artifacts: ["docs/review.md"],
                   },
                 },
               ],
@@ -5892,6 +5905,10 @@ describe("OrchestratorMcpService thread stop", () => {
             assert.sameMembers(
               team.subagents.map((item) => item.modelSelection?.model),
               [modelSelection.model, developerModel],
+            );
+            assert.deepEqual(
+              team.subagents.map((item) => item.contract?.deliverables),
+              [["implementation patch"], ["review checklist"]],
             );
             return;
           }

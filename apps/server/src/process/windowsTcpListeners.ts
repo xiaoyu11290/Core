@@ -22,7 +22,7 @@ const parseWindowsTcpListenerLine = (line: string): WindowsTcpListener | null =>
   if (!foreignEndpoint.endsWith(":0")) return null;
   const lastColon = localEndpoint.lastIndexOf(":");
   if (lastColon <= 0) return null;
-  const host = localEndpoint.slice(0, lastColon);
+  const host = localEndpoint.slice(0, lastColon).replace(/^\[|\]$/g, "");
   if (!LSOF_LOCAL_HOST_TOKENS.has(host) && host !== "::") return null;
   const port = Number(localEndpoint.slice(lastColon + 1));
   if (!Number.isInteger(port) || port <= 0 || port >= 65536) return null;
@@ -37,9 +37,9 @@ const parseWindowsTcpListeners = (raw: string): ReadonlyArray<WindowsTcpListener
   });
 
 const exitedWithError = (result: ProcessRunner.ProcessRunOutput): boolean =>
-  result.code !== null && result.code !== 0;
+  result.timedOut || (result.code !== null && result.code !== 0);
 
-/** Resolves to `null` when either query exits nonzero. */
+/** Resolves to `null` when either query fails or times out. */
 export const queryWindowsTcpListeners = Effect.fn("windowsTcpListeners.query")(function* (
   processRunner: ProcessRunner.ProcessRunner["Service"],
   netstatCommand: string,

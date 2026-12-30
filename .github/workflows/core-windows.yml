@@ -61,7 +61,7 @@ jobs:
       - name: Verify Windows agent discovery, history import, and project recovery
         shell: pwsh
         run: |
-          vp test run apps/server/src/provider/discoverCoreAgents.test.ts apps/server/src/orchestration-v2/CoreProjects.test.ts apps/server/src/project/AgentSessionImporter.test.ts apps/server/src/project/AgentSessionScanner.test.ts packages/provider-acp-registry/src/server/AcpRegistrySupport.test.ts packages/shared/src/path.test.ts -t "discovers Windows agents|initializes the main conversation|restores ACP history as a child|merges the same cwd seen by both agents|matches local extended-length|launches a Windows npm agent"
+          vp test run apps/server/src/provider/discoverCoreAgents.test.ts apps/server/src/orchestration-v2/CoreProjects.test.ts apps/server/src/project/AgentSessionImporter.test.ts apps/server/src/project/AgentSessionScanner.test.ts apps/server/src/process/windowsTcpListeners.test.ts packages/provider-acp-registry/src/server/AcpRegistrySupport.test.ts packages/shared/src/path.test.ts -t "discovers Windows agents|initializes the main conversation|restores ACP history as a child|merges the same cwd seen by both agents|matches local extended-length|launches a Windows npm agent|parses loopback and wildcard IPv4/IPv6 listeners|returns null when either netstat query exits nonzero|returns null when a netstat query times out"
       - name: Verify project coordination, memory, model guidance, quota and updates
         shell: pwsh
         run: >-

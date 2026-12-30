@@ -174,6 +174,14 @@ import {
   runtimeModeRank,
   taskPrompt,
 } from "./delegatedTaskModes.ts";
+import {
+  contractDispatchIssue,
+  delegationWorktreePolicy,
+  parallelArtifactConflictIndexes,
+  parallelArtifactConflicts,
+  selectDelegationTarget,
+  unsafeArtifactPaths,
+} from "./delegationProtocol.ts";
 import { assertTargetWithinLimits, isLiveCallerShell, threadNotFound } from "./threadAccess.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
@@ -3220,6 +3228,22 @@ const make = Effect.gen(function* () {
     delegateTask: Effect.fn("OrchestratorMcpService.delegateTask")(function* (callerScope, input) {
       if (callerScope.coreTaskRole === "worker")
         return yield* failure("capability_denied", "新增分工由上级会话安排。");
+      const contractIssue = [
+        input.contract,
+        ...(input.parallel?.map((item) => item.contract) ?? []),
+      ]
+        .map(contractDispatchIssue)
+        .find((issue): issue is string => issue !== undefined);
+      if (contractIssue !== undefined) return yield* failure("invalid_request", contractIssue);
+      const unsafeContractArtifacts = unsafeArtifactPaths([
+        input.contract,
+        ...(input.parallel?.map((item) => item.contract) ?? []),
+      ]);
+      if (unsafeContractArtifacts.length > 0)
+        return yield* failure(
+          "invalid_request",
+          `产物路径必须位于共享工作区内：${unsafeContractArtifacts.join("、")}。`,
+        );
       if (
         input.parallel?.length &&
         (input.mode === "wait" ||
@@ -3398,8 +3422,31 @@ const make = Effect.gen(function* () {
         !isRetryOfAcceptedDelegation &&
         isProjectManager &&
         (coordinator.workerPolicy ?? coordinatorSettings.coreDefaultWorkerPolicy) === "mixed";
+      const routingHistory = chooseByTask
+        ? yield* Effect.serviceOption(CoreProjects).pipe(
+            Effect.flatMap((core) =>
+              Option.isSome(core)
+                ? core.value
+                    .modelHistory(parent.thread.projectId)
+                    .pipe(Effect.orElseSucceed(() => []))
+                : Effect.succeed([]),
+            ),
+          )
+        : [];
+      const modelNotes = Object.fromEntries(
+        Object.entries(coordinator?.modelUsageNotes ?? {}).flatMap(([instanceId, models]) =>
+          Object.entries(models ?? {}).flatMap(([model, note]) =>
+            note ? [[`${instanceId}:${model}`, note] as const] : [],
+          ),
+        ),
+      );
       const selection = chooseByTask
-        ? projectDispatchTarget(input.target, visibleProviders)
+        ? selectDelegationTarget(input.target, visibleProviders, {
+            task: input.task,
+            notes: modelNotes,
+            history: routingHistory,
+            ...(input.role === undefined ? {} : { role: input.role }),
+          })
         : input.target;
       if (chooseByTask && !selection) return yield* failure("invalid_request", projectModelChoice);
       const target = yield* resolveTargetRechecking({
@@ -3419,14 +3466,33 @@ const make = Effect.gen(function* () {
       const interactionMode = coordinatesTasks
         ? "default"
         : yield* resolveInteractionMode(parent.thread.interactionMode, input.interactionMode);
-      let workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy | undefined;
-      if (!isRetryOfAcceptedDelegation && input.isolation === "worktree" && coordinatesTasks) {
+      const parallelConflictIndexes =
+        input.parallel?.length && isProjectManager
+          ? parallelArtifactConflictIndexes([
+              input.contract,
+              ...input.parallel.map((item) => item.contract),
+            ])
+          : [];
+      const computedCurrentWorktreePolicy = delegationWorktreePolicy({
+        task: input.task,
+        role: input.role,
+        explicitIsolation: input.isolation,
+        artifactConflict: parallelConflictIndexes.includes(0),
+      });
+      const currentWorktreePolicy =
+        computedCurrentWorktreePolicy === "none"
+          ? "none"
+          : input.contract?.worktreePolicy === "isolated" ||
+              computedCurrentWorktreePolicy === "isolated"
+            ? "isolated"
+            : "shared";
+      if (currentWorktreePolicy === "none" && input.isolation === "worktree")
         return yield* failure(
           "invalid_request",
-          "项目主会话与子对话共享工作文件，请使用当前工作区派单。",
+          "research 和 review 任务使用共享工作区，无需创建 worktree。",
         );
-      }
-      if (input.isolation === "worktree" && !isRetryOfAcceptedDelegation) {
+      let workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy | undefined;
+      const prepareWorktreeStrategy = Effect.fn("prepareWorktreeStrategy")(function* () {
         const project = yield* requireProject(parent.thread.projectId);
         const base = yield* gitDriver
           .resolveCommit({
@@ -3453,8 +3519,16 @@ const make = Effect.gen(function* () {
               ),
             );
         }
-        workspaceStrategy = { type: "worktree", baseRef: base.commitSha, startFromOrigin: false };
-      }
+        return { type: "worktree", baseRef: base.commitSha, startFromOrigin: false } as const;
+      });
+      if (
+        !isRetryOfAcceptedDelegation &&
+        currentWorktreePolicy === "isolated" &&
+        (input.isolation === "worktree" ||
+          input.contract?.worktreePolicy === "isolated" ||
+          parallelConflictIndexes.includes(0))
+      )
+        workspaceStrategy = yield* prepareWorktreeStrategy();
       // ThreadManagementService.dispatch is the chokepoint for this command
       // type's own enablement check, using the same command id and its
       // receipt-replay exemption, so no separate assert runs here.
@@ -3474,6 +3548,7 @@ const make = Effect.gen(function* () {
         ...(sourceCardId ? { sourceCardId } : {}),
         ...(input.sourceNodeId ? { sourceNodeId: input.sourceNodeId } : {}),
         ...(input.afterTaskId ? { afterTaskId: input.afterTaskId } : {}),
+        ...(input.contract ? { contract: input.contract } : {}),
         ...(input.newProjectTaskTitle ? { projectTaskTitle: input.newProjectTaskTitle } : {}),
         ...(isProjectManager && input.stageTitle ? { stageTitle: input.stageTitle } : {}),
         ...(continueDispatch ? { continueDispatch: true } : {}),
@@ -3494,6 +3569,49 @@ const make = Effect.gen(function* () {
         // Blocking waits deliver through the tool until awaitTask gives up and upgrades the wake.
         completionWake: input.mode === "wait" && !coordinatesTasks ? "settled_only" : "always",
       } as const;
+      const routeMetadata = (
+        contract: OrchestratorMcpDelegateTaskInput["contract"],
+        policy: "none" | "shared" | "isolated",
+        role: OrchestratorMcpDelegateTaskInput["role"] | undefined = input.role,
+        artifactConflict = false,
+      ) => {
+        if (!contract) return {} as const;
+        const freeze = contract.freeze;
+        const proposalApproval = contract.proposalApproval ?? contract.proposal;
+        const contractFrozen =
+          contract.contractFrozen ??
+          freeze?.frozen ??
+          (freeze?.status === "frozen" ? true : undefined);
+        const worktreeReason =
+          policy === "isolated"
+            ? artifactConflict
+              ? ("conflicting_code_changes" as const)
+              : ("explicit_request" as const)
+            : policy === "none"
+              ? role === "research"
+                ? ("research" as const)
+                : ("review" as const)
+              : ("shared_context" as const);
+        return {
+          ...(contract.contractVersion === undefined
+            ? { contractVersion: freeze?.version ?? contract.version }
+            : { contractVersion: contract.contractVersion }),
+          ...(contractFrozen === undefined ? {} : { contractFrozen }),
+          ...(freeze === undefined ? {} : { freeze }),
+          ...(contract.responsibility === undefined
+            ? {}
+            : { responsibility: contract.responsibility }),
+          worktreePolicy: policy,
+          worktreeReason,
+          ...(proposalApproval === undefined ? {} : { proposalApproval }),
+          ...(contract.integrationReadiness === undefined
+            ? contract.integration === undefined
+              ? {}
+              : { integrationReadiness: contract.integration }
+            : { integrationReadiness: contract.integrationReadiness }),
+          ...(contract.reviewGate === undefined ? {} : { reviewGate: contract.reviewGate }),
+        } as const;
+      };
       const routing = isProjectManager
         ? {
             independent: !!(
@@ -3504,12 +3622,41 @@ const make = Effect.gen(function* () {
             ...(input.independentWork?.reason === "separate_deliverable"
               ? { specialistHandoff: true as const }
               : {}),
+            ...routeMetadata(
+              input.contract,
+              currentWorktreePolicy,
+              input.role,
+              parallelConflictIndexes.includes(0),
+            ),
           }
         : undefined;
       if (input.parallel?.length && isProjectManager) {
         const gate = yield* Effect.serviceOption(CoreProjects);
         if (Option.isNone(gate))
           return yield* failure("orchestration_error", "Core 派单服务尚未就绪。");
+        const artifactConflicts = parallelArtifactConflicts([
+          input.contract,
+          ...input.parallel.map((item) => item.contract),
+        ]);
+        if (artifactConflicts.length > 0) {
+          const assignments = [input, ...input.parallel];
+          const conflictingReadOnly = parallelConflictIndexes.some((assignmentIndex) => {
+            const assignment = assignments[assignmentIndex];
+            return (
+              assignment !== undefined &&
+              delegationWorktreePolicy({
+                task: assignment.task,
+                role: assignment.role,
+                artifactConflict: true,
+              }) === "none"
+            );
+          });
+          if (conflictingReadOnly)
+            return yield* failure(
+              "invalid_request",
+              `研究和 review 任务不能隔离，请为冲突产物指定不同路径：${artifactConflicts.join("、")}。`,
+            );
+        }
         const partnerKey =
           projectTaskThreadId ?? (sourceCardId ? undefined : newProjectTaskId(commandId));
         const titles = new Set([input.title?.trim().toLowerCase()]);
@@ -3538,10 +3685,27 @@ const make = Effect.gen(function* () {
                 : {}),
             });
             yield* resolveRuntimeMode(parent.thread.runtimeMode, runtimeMode, partner);
+            const computedPartnerWorktreePolicy = delegationWorktreePolicy({
+              task: item.task,
+              role: item.role,
+              artifactConflict: parallelConflictIndexes.includes(index + 1),
+            });
+            const partnerWorktreePolicy =
+              computedPartnerWorktreePolicy === "none"
+                ? "none"
+                : item.contract?.worktreePolicy === "isolated" ||
+                    computedPartnerWorktreePolicy === "isolated"
+                  ? "isolated"
+                  : "shared";
+            const partnerWorkspaceStrategy =
+              !isRetryOfAcceptedDelegation && partnerWorktreePolicy === "isolated"
+                ? yield* prepareWorktreeStrategy()
+                : undefined;
             const {
               projectTaskTitle: _cardTitle,
               stageTitle: _stage,
               continueDispatch: _more,
+              contract: _contract,
               ...rest
             } = dispatch;
             return {
@@ -3555,9 +3719,13 @@ const make = Effect.gen(function* () {
                 }),
                 ...(partnerKey ? { projectTaskThreadId: partnerKey } : {}),
                 ...(item.stageTitle ? { stageTitle: item.stageTitle } : {}),
+                ...(item.contract ? { contract: item.contract } : {}),
                 title: item.title,
                 task: taskPrompt(item),
                 modelSelection: partner.modelSelection,
+                ...(partnerWorkspaceStrategy === undefined
+                  ? {}
+                  : { workspaceStrategy: partnerWorkspaceStrategy }),
                 ...(continueDispatch || index + 1 < (input.parallel?.length ?? 0)
                   ? { continueDispatch: true as const }
                   : {}),
@@ -3567,6 +3735,12 @@ const make = Effect.gen(function* () {
                 ...(item.independentWork.reason === "separate_deliverable"
                   ? { specialistHandoff: true as const }
                   : {}),
+                ...routeMetadata(
+                  item.contract,
+                  partnerWorktreePolicy,
+                  item.role,
+                  parallelConflictIndexes.includes(index + 1),
+                ),
               },
             };
           }),

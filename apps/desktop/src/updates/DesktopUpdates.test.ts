@@ -24,6 +24,7 @@ import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopState from "../app/DesktopState.ts";
 import * as DesktopUpdatePolicy from "./DesktopUpdatePolicy.ts";
 import * as DesktopUpdates from "./DesktopUpdates.ts";
+import { CoreFeedError, resolveCoreFeed } from "./coreUpdateFeed.ts";
 import { flushCallbacks, makeHarness } from "./updatesTestHarness.ts";
 
 const encodeUpdateState = Schema.encodeEffect(DesktopUpdateStateSchema);
@@ -502,9 +503,21 @@ describe("DesktopUpdates", () => {
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
 
+  const manifest = (url: string, version: string) =>
+    Effect.succeed(
+      JSON.stringify({
+        version,
+        files: (url.endsWith("-mac.yml")
+          ? [`Core-${version}-arm64.dmg`, `Core-${version}-x64.dmg`]
+          : [`Core-${version}-x64.exe`, `Core-${version}-arm64.exe`]
+        ).map((file) => ({ url: file, sha512: "A".repeat(86) + "==", size: 42 })),
+      }),
+    );
+  const isMirror = (url: string) => url.startsWith("https://34.96.185.80/");
   it.effect("opens the offered Core Mac release for a manual DMG install", () => {
     const harness = makeHarness({
       env: { T3CODE_DESKTOP_MOCK_UPDATES: "false" },
+      readFeed: (url) => manifest(url, "1.2.4"),
       appUpdateYml: "provider: github\nowner: xiaoyu11290\nrepo: Core",
       checkForUpdates: Effect.sync(() => harness.emit("update-available", { version: "1.2.4" })),
     });
@@ -526,10 +539,428 @@ describe("DesktopUpdates", () => {
   });
 
   const mirrored = {
+    readFeed: (url: string) => manifest(url, "4.0.1"),
     env: { T3CODE_DESKTOP_MOCK_UPDATES: "false" },
     appUpdateYml: "provider: generic\nurl: https://34.96.185.80/updates/\nchannel: latest",
   };
-  const github = { provider: "github", owner: "xiaoyu11290", repo: "Core" } as const;
+
+  it.effect.each([
+    { current: "4.0.0", version: "0.4.2", migrate: true },
+    { current: "4.0.0", version: "0.4.10", migrate: true },
+    { current: "4.0.0", version: "0.4.0", migrate: false },
+    { current: "4.0.0", version: "0.3.9", migrate: false },
+    { current: "4.0.0", version: "0.5.0", migrate: false },
+    { current: "4.0.1", version: "0.4.3", migrate: false },
+    { current: "4.0.0-beta.1", version: "0.4.3", migrate: false },
+    { current: "0.4.3", version: "0.4.2", migrate: false },
+  ] as const)("restricts correction from $current to $version", ({ current, version, migrate }) =>
+    Effect.gen(function* () {
+      const feed = yield* resolveCoreFeed((url) => manifest(url, version), "win32", false, current);
+      assert.equal(feed.migrate, migrate);
+    }),
+  );
+
+  it.effect("finds the latest Windows release with a manifest after a Mac-only release", () =>
+    Effect.gen(function* () {
+      const releases = ["0.4.3", "4.0.0", "0.4.1", "0.4.2", "0.4.4", "0.4.5", "0.4.6-beta.1"].map(
+        (version) => ({
+          tag_name: "v" + version,
+          draft: version === "0.4.4",
+          prerelease: version === "0.4.5",
+          assets: [
+            { name: version === "0.4.3" ? "latest-mac.yml" : "latest.yml" },
+            { name: `Core-${version}-x64.exe` },
+          ],
+        }),
+      );
+      const feed = yield* resolveCoreFeed(
+        (url) => {
+          if (url.endsWith("/latest/download/latest.yml")) return Effect.fail(new CoreFeedError());
+          if (url.startsWith("https://api.github.com/"))
+            return Effect.succeed(JSON.stringify(releases));
+          assert.equal(
+            url,
+            "https://github.com/xiaoyu11290/Core/releases/download/v0.4.2/latest.yml",
+          );
+          return manifest(url, "0.4.2");
+        },
+        "win32",
+        false,
+        "4.0.0",
+      );
+      assert.equal(feed.version, "0.4.2");
+      assert.isTrue(feed.migrate);
+    }),
+  );
+
+  it.effect("pages GitHub release history when page one has no compatible installer", () =>
+    Effect.gen(function* () {
+      const pageOne = Array.from({ length: 100 }, (_, index) => ({
+        tag_name: `v0.3.${index}`,
+        draft: false,
+        prerelease: true,
+        assets: [{ name: "latest-mac.yml" }, { name: `Core-0.3.${index}-arm64.dmg` }],
+      }));
+      const feed = yield* resolveCoreFeed(
+        (url) => {
+          if (url.endsWith("/latest/download/latest-mac.yml"))
+            return Effect.fail(new CoreFeedError());
+          if (url.endsWith("page=1")) return Effect.succeed(JSON.stringify(pageOne));
+          if (url.endsWith("page=2"))
+            return Effect.succeed(
+              JSON.stringify([
+                {
+                  tag_name: "v0.4.3",
+                  draft: false,
+                  prerelease: false,
+                  assets: [{ name: "latest-mac.yml" }, { name: "Core-0.4.3-arm64.dmg" }],
+                },
+              ]),
+            );
+          assert.equal(
+            url,
+            "https://github.com/xiaoyu11290/Core/releases/download/v0.4.3/latest-mac.yml",
+          );
+          return Effect.succeed(
+            `version: 0.4.3\nfiles:\n  - url: Core-0.4.3-arm64.dmg\n    size: 42\n    sha512: ${"A".repeat(86)}==\n`,
+          );
+        },
+        "darwin",
+        false,
+        "0.4.2",
+        "arm64",
+      );
+      assert.equal(feed.version, "0.4.3");
+    }),
+  );
+
+  it.effect("does not stop pagination on the reserved 4.0.0 release", () =>
+    Effect.gen(function* () {
+      const pageOne = [
+        {
+          tag_name: "v4.0.0",
+          draft: false,
+          prerelease: false,
+          assets: [{ name: "latest.yml" }, { name: "Core-4.0.0-x64.exe" }],
+        },
+        ...Array.from({ length: 99 }, (_, index) => ({
+          tag_name: `v0.3.${index}`,
+          draft: true,
+          prerelease: false,
+          assets: [{ name: "latest.yml" }, { name: `Core-0.3.${index}-x64.exe` }],
+        })),
+      ];
+      const feed = yield* resolveCoreFeed(
+        (url) => {
+          if (url.endsWith("/latest/download/latest.yml"))
+            return Effect.fail(new CoreFeedError());
+          if (url.endsWith("page=1")) return Effect.succeed(JSON.stringify(pageOne));
+          if (url.endsWith("page=2"))
+            return Effect.succeed(
+              JSON.stringify([
+                {
+                  tag_name: "v0.4.3",
+                  draft: false,
+                  prerelease: false,
+                  assets: [{ name: "latest.yml" }, { name: "Core-0.4.3-x64.exe" }],
+                },
+              ]),
+            );
+          assert.equal(
+            url,
+            "https://github.com/xiaoyu11290/Core/releases/download/v0.4.3/latest.yml",
+          );
+          return Effect.succeed(
+            `version: 0.4.3\nfiles:\n  - url: Core-0.4.3-x64.exe\n    size: 42\n    sha512: ${"A".repeat(86)}==\n`,
+          );
+        },
+        "win32",
+        false,
+        "0.4.2",
+        "x64",
+      );
+      assert.equal(feed.version, "0.4.3");
+    }),
+  );
+
+  it.effect.each([
+    {
+      platform: "darwin" as const,
+      arch: "x64" as const,
+      manifestName: "latest-mac.yml",
+      installer: "Core-0.4.3-x64.dmg",
+    },
+    {
+      platform: "win32" as const,
+      arch: "arm64" as const,
+      manifestName: "latest.yml",
+      installer: "Core-0.4.3-arm64.exe",
+    },
+  ])(
+    "skips a newer release missing the requested $platform $arch asset",
+    ({ platform, arch, manifestName, installer }) =>
+      Effect.gen(function* () {
+        const releases = ["0.4.4", "0.4.3"].map((version, index) => ({
+          tag_name: `v${version}`,
+          draft: false,
+          prerelease: false,
+          assets: [
+            { name: manifestName },
+            {
+              name:
+                index === 0
+                  ? platform === "darwin"
+                    ? `Core-${version}-arm64.dmg`
+                    : `Core-${version}-x64.exe`
+                  : installer,
+            },
+          ],
+        }));
+        const feed = yield* resolveCoreFeed(
+          (url) => {
+            if (url.endsWith(`/latest/download/${manifestName}`))
+              return Effect.fail(new CoreFeedError());
+            if (url.startsWith("https://api.github.com/"))
+              return Effect.succeed(JSON.stringify(releases));
+            assert.equal(
+              url,
+              "https://github.com/xiaoyu11290/Core/releases/download/v0.4.3/" + manifestName,
+            );
+            return Effect.succeed(
+              `version: 0.4.3\nfiles:\n  - url: ${installer}\n    size: 42\n    sha512: ${"A".repeat(86)}==\n`,
+            );
+          },
+          platform,
+          false,
+          "0.4.2",
+          arch,
+        );
+        assert.equal(feed.version, "0.4.3");
+      }),
+  );
+
+  it.effect.each([
+    { platform: "darwin", arch: "x64", file: "Core-0.4.3-x64.dmg" },
+    { platform: "win32", arch: "arm64", file: "Core-0.4.3-arm64.exe" },
+  ] as const)("selects the $platform $arch installer", ({ platform, arch, file }) =>
+    Effect.gen(function* () {
+      const release = yield* resolveCoreFeed(
+        () =>
+          Effect.succeed(
+            `version: 0.4.3\nfiles:\n  - url: ${file}\n    size: 42\n    sha512: ${"A".repeat(86)}==\n`,
+          ),
+        platform,
+        false,
+        "0.4.2",
+        arch,
+      );
+      assert.equal(release.version, "0.4.3");
+    }),
+  );
+
+  it.effect(
+    "accepts a trusted sibling ZIP in a multi-arch Mac manifest while pinning the DMG",
+    () =>
+      Effect.gen(function* () {
+        const release = yield* resolveCoreFeed(
+          () =>
+            Effect.succeed(
+              `version: 0.4.3\nfiles:\n  - url: Core-0.4.3-arm64.zip\n    size: 42\n    sha512: ${"B".repeat(86)}==\n  - url: Core-0.4.3-arm64.dmg\n    size: 43\n    sha512: ${"A".repeat(86)}==\npath: Core-0.4.3-arm64.zip\nsha512: ${"B".repeat(86)}==\n`,
+            ),
+          "darwin",
+          false,
+          "0.4.2",
+          "arm64",
+        );
+        assert.equal(release.version, "0.4.3");
+      }),
+  );
+
+  it.effect("parses a BOM-prefixed CRLF Core app-update manifest", () => {
+    const harness = makeHarness({
+      env: { T3CODE_DESKTOP_MOCK_UPDATES: "false" },
+      appVersion: "0.4.2",
+      appUpdateYml:
+        "\uFEFFprovider: generic\r\nurl: https://34.96.185.80/updates/\r\nchannel: latest\r\n",
+      readFeed: (url) => manifest(url, "0.4.3"),
+      checkForUpdates: Effect.sync(() => harness.emit("update-available", { version: "0.4.3" })),
+    });
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        yield* updates.check("menu");
+        assert.isTrue(harness.feedReads.some(isMirror));
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
+
+  it.effect.each([
+    "<html>",
+    "version: [",
+    "version: 0.4.3",
+    "version: 4.0.0",
+    "version: 0.4.3\nfiles: [{url: Core-0.4.3-arm64.dmg, size: 42, sha512: bad}]",
+  ])("ignores invalid mirror data %s", (body) =>
+    Effect.gen(function* () {
+      const release = yield* resolveCoreFeed(
+        (url) => (isMirror(url) ? Effect.succeed(body) : manifest(url, "0.4.3")),
+        "darwin",
+        true,
+        "0.4.2",
+      );
+      assert.equal(release.source, "github");
+    }),
+  );
+
+  it.effect(
+    "abandons a stalled mirror and releases the reservation after a failed manual check",
+    () => {
+      const harness = makeHarness({
+        ...mirrored,
+        appVersion: "4.0.0",
+        readFeed: (url) => (isMirror(url) ? Effect.never : manifest(url, "0.4.3")),
+        checkForUpdates: Effect.fail(
+          new ElectronUpdater.ElectronUpdaterCheckForUpdatesError({
+            channel: "latest",
+            cause: new Error("offline"),
+          }),
+        ),
+      });
+      return Effect.scoped(
+        Effect.gen(function* () {
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          yield* updates.configure;
+          const check = yield* updates.check("web-ui").pipe(Effect.forkScoped);
+          yield* TestClock.adjust("8 seconds");
+          const result = yield* Fiber.join(check);
+          assert.equal(result.state.status, "error");
+          assert.equal(result.state.errorContext, "check");
+          assert.isTrue(result.state.canRetry);
+          assert.deepEqual(harness.checkAllowedDowngrade, [true]);
+          assert.isFalse(harness.allowDowngrade());
+          assert.isFalse(yield* updates.isActionActive);
+        }),
+      ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+    },
+  );
+
+  it.effect(
+    "does not report current or migrate from a stale mirror without GitHub confirmation",
+    () =>
+      Effect.gen(function* () {
+        for (const version of ["0.4.2", "4.0.0"]) {
+          const result = yield* resolveCoreFeed(
+            (url) => (isMirror(url) ? manifest(url, "0.4.2") : Effect.fail(new CoreFeedError())),
+            "darwin",
+            true,
+            version,
+          ).pipe(Effect.flip);
+          assert.equal(result._tag, "CoreFeedError");
+        }
+      }),
+  );
+
+  it.effect(
+    "keeps normal mirror updates available during GitHub outages and rejects mismatched hashes",
+    () =>
+      Effect.gen(function* () {
+        const offline = yield* resolveCoreFeed(
+          (url) => (isMirror(url) ? manifest(url, "0.4.2") : Effect.fail(new CoreFeedError())),
+          "win32",
+          true,
+          "0.4.1",
+        );
+        assert.equal(offline.source, "mirror");
+        assert.isFalse(offline.migrate);
+        const mismatch = yield* resolveCoreFeed(
+          (url) =>
+            manifest(url, "0.4.3").pipe(
+              Effect.map((body) =>
+                isMirror(url) ? body.replace("A".repeat(86), "B".repeat(86)) : body,
+              ),
+            ),
+          "darwin",
+          true,
+          "0.4.2",
+        );
+        assert.equal(mismatch.source, "github");
+      }),
+  );
+
+  it.effect("never applies the Core migration exception to an administrator's feed", () => {
+    const harness = makeHarness({
+      ...mirrored,
+      appVersion: "4.0.0",
+      policy: {
+        ...DesktopUpdatePolicy.unmanagedUpdatePolicy,
+        feedUrl: "https://managed.example.org/",
+      },
+    });
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        yield* updates.check("web-ui");
+        assert.deepEqual(harness.feedReads, []);
+        assert.deepEqual(harness.checkAllowedDowngrade, [false]);
+      }),
+    ).pipe(Effect.provide(harness.layer));
+  });
+
+  it.effect("offers the corrected Mac version on startup and opens its release manually", () => {
+    const harness = makeHarness({
+      ...mirrored,
+      appVersion: "4.0.0",
+      readFeed: (url) => manifest(url, isMirror(url) ? "0.4.2" : "0.4.3"),
+      checkForUpdates: Effect.sync(() => {
+        if (harness.allowDowngrade()) harness.emit("update-available", { version: "0.4.3" });
+        else harness.emit("update-not-available");
+      }),
+    });
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        yield* TestClock.adjust("15 seconds");
+        assert.equal((yield* updates.getState).availableVersion, "0.4.3");
+        assert.isFalse(harness.allowDowngrade());
+        yield* updates.download;
+        assert.equal(harness.feedReads.filter(isMirror).length, 1);
+        assert.deepEqual(harness.openedUrls, [
+          "https://github.com/xiaoyu11290/Core/releases/tag/v0.4.3",
+        ]);
+        assert.equal(harness.downloadCount(), 0);
+        assert.isFalse(harness.allowDowngrade());
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
+
+  it.effect("recovers from a failed automatic check without waiting four hours", () => {
+    const harness = makeHarness({
+      checkForUpdates: Effect.suspend(() =>
+        harness.checkCount() === 1
+          ? Effect.fail(
+              new ElectronUpdater.ElectronUpdaterCheckForUpdatesError({
+                channel: "latest",
+                cause: new Error("offline"),
+              }),
+            )
+          : Effect.sync(() => harness.emit("update-not-available")),
+      ),
+    });
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        yield* TestClock.adjust("15 seconds");
+        assert.equal((yield* updates.getState).errorContext, "check");
+        yield* TestClock.adjust("15 minutes");
+        assert.equal((yield* updates.getState).status, "up-to-date");
+        assert.equal(harness.checkCount(), 2);
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
 
   it.effect.each(["darwin", "win32"] as const)(
     "ignores the misnumbered Core 4.0.0 release on %s",
@@ -573,7 +1004,7 @@ describe("DesktopUpdates", () => {
           assert.equal(harness.downloadCount(), 0);
           assert.deepEqual(harness.openedUrls, [
             accessible
-              ? "https://34.96.185.80/updates/Core-4.0.1-arm64.dmg"
+              ? "https://34.96.185.80/updates/Core-4.0.1-x64.dmg"
               : "https://github.com/xiaoyu11290/Core/releases/tag/v4.0.1",
           ]);
         }),
@@ -581,21 +1012,32 @@ describe("DesktopUpdates", () => {
     },
   );
 
+  it.effect("uses the Apple Silicon DMG for an arm64 Mac build", () => {
+    const harness = makeHarness({
+      ...mirrored,
+      processArch: "arm64",
+      canDownload: true,
+      checkForUpdates: Effect.sync(() => harness.emit("update-available", { version: "4.0.1" })),
+    });
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        yield* updates.check("menu");
+        yield* updates.download;
+        assert.deepEqual(harness.openedUrls, ["https://34.96.185.80/updates/Core-4.0.1-arm64.dmg"]);
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
+
   it.effect(
     "falls back on a failed mirror check and stops contacting the IP after retirement",
     () => {
       const harness = makeHarness({
         ...mirrored,
-        checkForUpdates: Effect.suspend(() =>
-          harness.checkCount() === 1
-            ? Effect.fail(
-                new ElectronUpdater.ElectronUpdaterCheckForUpdatesError({
-                  channel: "latest",
-                  cause: new Error("offline"),
-                }),
-              )
-            : Effect.sync(() => harness.emit("update-available", { version: "4.0.1" })),
-        ),
+        readFeed: (url) =>
+          isMirror(url) ? Effect.fail(new CoreFeedError()) : manifest(url, "4.0.1"),
+        checkForUpdates: Effect.sync(() => harness.emit("update-available", { version: "4.0.1" })),
       });
       return Effect.scoped(
         Effect.gen(function* () {
@@ -603,17 +1045,15 @@ describe("DesktopUpdates", () => {
           const updates = yield* DesktopUpdates.DesktopUpdates;
           yield* updates.configure;
           yield* updates.check("menu");
-          assert.equal(harness.checkCount(), 2);
-          assert.deepEqual(harness.feedUrls(), [github]);
+          assert.equal(harness.checkCount(), 1);
+          assert.equal(harness.feedReads.filter(isMirror).length, 1);
           assert.equal((yield* updates.getState).status, "available");
           yield* TestClock.setTime(Date.parse("2027-03-14T00:00:00+08:00"));
           yield* updates.download;
           assert.deepEqual(harness.openedUrls, [
             "https://github.com/xiaoyu11290/Core/releases/tag/v4.0.1",
           ]);
-          assert.isFalse(
-            harness.feedUrls().some((f) => typeof f !== "string" && f.provider === "generic"),
-          );
+          assert.equal(harness.feedReads.filter(isMirror).length, 1);
         }),
       ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
     },
@@ -627,7 +1067,7 @@ describe("DesktopUpdates", () => {
         const updates = yield* DesktopUpdates.DesktopUpdates;
         yield* updates.configure;
         yield* updates.check("menu");
-        assert.deepEqual(harness.feedUrls(), [github]);
+        assert.isFalse(harness.feedReads.some(isMirror));
         assert.equal(harness.checkCount(), 1);
       }),
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
@@ -657,11 +1097,12 @@ describe("DesktopUpdates", () => {
           const updates = yield* DesktopUpdates.DesktopUpdates;
           yield* updates.configure;
           yield* updates.check("menu");
-          assert.deepEqual(harness.feedUrls(), []);
+          assert.equal(harness.feedReads.filter(isMirror).length, 1);
           const result = yield* updates.download;
           assert.equal(result.completed, fallbackVersion === "4.0.1");
           assert.equal(harness.downloadCount(), fallbackVersion === "4.0.1" ? 2 : 1);
-          assert.deepEqual(harness.feedUrls(), [github]);
+          assert.equal(harness.feedReads.filter(isMirror).length, 2);
+          assert.isFalse(isMirror(harness.feedReads.at(-1)!));
           assert.deepEqual(harness.openedUrls, []);
         }),
       ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
@@ -1218,6 +1659,26 @@ describe("DesktopUpdates", () => {
         const state = yield* updates.getState;
         assert.equal(state.downloadedVersion, null);
         assert.notEqual(state.status, "downloading");
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
+
+  it.effect("ignores late or regressing download progress after completion", () => {
+    const harness = makeHarness();
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        harness.emit("update-available", { version: "1.2.4" });
+        yield* flushCallbacks;
+        yield* updates.download;
+        harness.emit("download-progress", { percent: 90 });
+        yield* flushCallbacks;
+        harness.emit("update-downloaded", { version: "1.2.4" });
+        yield* flushCallbacks;
+        harness.emit("download-progress", { percent: 35 });
+        yield* flushCallbacks;
+        assert.equal((yield* updates.getState).status, "downloaded");
       }),
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });

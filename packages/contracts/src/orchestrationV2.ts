@@ -78,6 +78,7 @@ import {
   RuntimeMode,
 } from "./providerPolicy.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
+import { CoreTaskRouteSchema, OrchestratorMcpTaskContract } from "./taskContract.ts";
 import { OrchestrationProjectShell } from "./orchestrationProject.ts";
 import {
   TurnTokenUsage,
@@ -973,6 +974,8 @@ export const OrchestrationV2Subagent = Schema.Struct({
   remoteChild: Schema.optional(OrchestrationV2RemoteTaskChild),
   nativeTaskRef: Schema.NullOr(OrchestrationV2ProviderRef),
   prompt: Schema.String,
+  /** Structured handoff policy retained across restart and retry. */
+  contract: Schema.optional(OrchestratorMcpTaskContract),
   title: Schema.NullOr(Schema.String),
   model: Schema.NullOr(Schema.String),
   modelSelection: Schema.optional(ModelSelection),
@@ -3657,9 +3660,11 @@ export const OrchestrationV2Command = Schema.Union([
     parentRunId: RunId,
     parentNodeId: NodeId,
     task: TrimmedNonEmptyString,
+    contract: Schema.optional(OrchestratorMcpTaskContract),
     title: Schema.optional(TrimmedNonEmptyString),
     coreRouting: Schema.optional(
       Schema.Struct({
+        ...CoreTaskRouteSchema.fields,
         revision: MessageId,
         independent: Schema.Boolean,
         specialistHandoff: Schema.optional(Schema.Literal(true)),
@@ -3807,6 +3812,7 @@ const OrchestrationV2InternalCommand = Schema.Union([
     parentRunId: RunId,
     parentNodeId: NodeId,
     task: TrimmedNonEmptyString,
+    contract: Schema.optional(OrchestratorMcpTaskContract),
     title: Schema.optional(TrimmedNonEmptyString),
     driver: ProviderDriverKind,
     modelSelection: ModelSelection,

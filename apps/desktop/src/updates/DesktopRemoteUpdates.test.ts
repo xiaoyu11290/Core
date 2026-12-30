@@ -103,6 +103,36 @@ describe("DesktopRemoteUpdates", () => {
     );
   });
 
+  it.effect("terminates remote Core Mac requests that require manual DMG installation", () => {
+    const harness = makeHarness({
+      platform: "darwin",
+      appVersion: "0.4.2",
+      env: { T3CODE_DESKTOP_MOCK_UPDATES: "false" },
+      appUpdateYml: "provider: generic\nurl: https://34.96.185.80/updates/\nchannel: latest",
+      readFeed: () =>
+        Effect.succeed(
+          JSON.stringify({
+            version: "0.4.3",
+            files: [
+              { url: "Core-0.4.3-arm64.dmg", size: 42, sha512: "A".repeat(86) + "==" },
+              { url: "Core-0.4.3-x64.dmg", size: 42, sha512: "A".repeat(86) + "==" },
+            ],
+          }),
+        ),
+      checkForUpdates: Effect.sync(() => harness.emit("update-available", { version: "0.4.3" })),
+    });
+    return runRemoteUpdatesTest(harness, ({ reports, requests }) =>
+      Effect.gen(function* () {
+        yield* Queue.offer(requests, { ...request("manual-mac"), targetVersion: "0.4.3" });
+        yield* settle;
+        const terminal = terminalReports(reports);
+        assert.lengthOf(terminal, 1);
+        assert.include(terminal[0]?.reason ?? "", "manual DMG installation");
+        assert.equal(harness.downloadCount(), 0);
+      }),
+    );
+  });
+
   it.effect("drives check, download, and install with no local confirmation", () => {
     const harness = makeHarness();
 

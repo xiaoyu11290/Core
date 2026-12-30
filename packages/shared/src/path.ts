@@ -3,7 +3,7 @@ export function isWindowsDrivePath(value: string): boolean {
 }
 
 export function isUncPath(value: string): boolean {
-  return value.startsWith("\\\\");
+  return /^[\\/]{2}/.test(value);
 }
 
 /**
@@ -122,14 +122,22 @@ export function workspaceRelativeFilePath(
       ? stripSlashPrefixedWindowsDrive(workspaceRoot.replaceAll("\\", "/"))
       : workspaceRoot
   ).replace(/\/+$/, "");
+  const pathForResult = caseInsensitive ? stripSlashPrefixedWindowsDrive(path) : path;
+  const rootForResult = (
+    caseInsensitive ? stripSlashPrefixedWindowsDrive(workspaceRoot) : workspaceRoot
+  ).replace(/[\\/]+$/, "");
   const pathForCompare = caseInsensitive ? normalizedPath.toLowerCase() : normalizedPath;
   const rootForCompare = caseInsensitive ? normalizedRoot.toLowerCase() : normalizedRoot;
   if (pathForCompare.replace(/\/+$/, "") === rootForCompare) return ".";
   if (!pathForCompare.startsWith(`${rootForCompare}/`)) return null;
-  const relativePath = normalizedPath.slice(normalizedRoot.length + 1);
+  const relativePath =
+    path.startsWith("//") && path.includes("\\")
+      ? pathForResult.slice(rootForResult.length + 1)
+      : normalizedPath.slice(normalizedRoot.length + 1);
+  const relativePathForCompare = normalizedPath.slice(normalizedRoot.length + 1);
   // `/repo/../x` starts with the root but escapes it; the server rejects that as a workspace path.
   let depth = 0;
-  for (const segment of relativePath.split("/")) {
+  for (const segment of relativePathForCompare.split("/")) {
     if (segment === "..") depth -= 1;
     else if (segment.length > 0 && segment !== ".") depth += 1;
     if (depth < 0) return null;

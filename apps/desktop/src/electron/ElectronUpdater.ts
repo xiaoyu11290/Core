@@ -6,6 +6,7 @@ import * as Scope from "effect/Scope";
 
 import { AppImageUpdater, autoUpdater } from "electron-updater";
 import * as Electron from "electron";
+import { CoreFeedError } from "../updates/coreUpdateFeed.ts";
 
 type AutoUpdater = typeof autoUpdater;
 type SpawnLog = (cmd: string, args?: Array<string>, ...rest: Array<unknown>) => Promise<boolean>;
@@ -89,6 +90,7 @@ export class ElectronUpdater extends Context.Service<
     readonly setFullChangelog: (value: boolean) => Effect.Effect<void>;
     readonly setDisableDifferentialDownload: (value: boolean) => Effect.Effect<void>;
     readonly checkForUpdates: Effect.Effect<string | null, ElectronUpdaterCheckForUpdatesError>;
+    readonly readFeed: (url: string) => Effect.Effect<string, CoreFeedError>;
     readonly canDownload: (url: string) => Effect.Effect<boolean>;
     readonly downloadUpdate: Effect.Effect<void, ElectronUpdaterDownloadUpdateError>;
     readonly quitAndInstall: (options: {
@@ -155,6 +157,20 @@ export const make = ElectronUpdater.of({
       });
     },
   ),
+  readFeed: Effect.fn("ElectronUpdater.readFeed")((url) =>
+    Effect.tryPromise({
+      try: async (signal) => {
+        const response = await Electron.net.fetch(url, {
+          signal,
+          cache: "no-store",
+          credentials: "omit",
+        });
+        if (!response.ok) throw new CoreFeedError();
+        return await response.text();
+      },
+      catch: () => new CoreFeedError(),
+    }),
+  ),
   canDownload: Effect.fn("ElectronUpdater.canDownload")((url) =>
     Effect.tryPromise({
       try: (signal) => Electron.net.fetch(url, { method: "HEAD", redirect: "error", signal }),
@@ -171,7 +187,18 @@ export const make = ElectronUpdater.of({
     return Effect.tryPromise({
       try: () => autoUpdater.checkForUpdates(),
       catch: (cause) => new ElectronUpdaterCheckForUpdatesError({ channel, cause }),
-    }).pipe(Effect.map((result) => (result?.isUpdateAvailable ? result.updateInfo.version : null)));
+    }).pipe(
+      Effect.flatMap((result) =>
+        result === null
+          ? Effect.fail(
+              new ElectronUpdaterCheckForUpdatesError({
+                channel,
+                cause: new Error("Updater inactive"),
+              }),
+            )
+          : Effect.succeed(result.isUpdateAvailable ? result.updateInfo.version : null),
+      ),
+    );
   }),
   downloadUpdate: Effect.suspend(() => {
     const channel = autoUpdater.channel;

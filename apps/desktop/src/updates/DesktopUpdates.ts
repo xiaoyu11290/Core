@@ -41,6 +41,7 @@ import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as IpcChannels from "../ipc/channels.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopSshEnvironment from "../ssh/DesktopSshEnvironment.ts";
+import { resolveCoreFeed } from "./coreUpdateFeed.ts";
 import * as DesktopUpdatePolicy from "./DesktopUpdatePolicy.ts";
 import {
   normalizeDesktopUpdateReleaseNotes,
@@ -81,7 +82,10 @@ type AppUpdateYmlConfig = typeof AppUpdateYmlConfig.Type;
 const isCoreGitHubFeed = (feed: AppUpdateYmlConfig | undefined) =>
   feed?.provider === coreGitHub.provider &&
   feed.owner === coreGitHub.owner &&
-  feed.repo === coreGitHub.repo;
+  feed.repo === coreGitHub.repo &&
+  (feed.host === undefined || feed.host === "github.com") &&
+  feed.private !== "true" &&
+  !feed.token;
 
 const UpdateInfo = Schema.Struct({
   version: Schema.String,
@@ -296,7 +300,7 @@ export function describeUpdateErrorCause(cause: unknown): string {
 
 function parseAppUpdateYml(raw: string): Effect.Effect<Option.Option<AppUpdateYmlConfig>> {
   const entries: Record<string, string> = {};
-  for (const line of raw.split("\n")) {
+  for (const line of raw.replace(/^\uFEFF/u, "").split(/\r?\n/u)) {
     const match = line.match(/^(\w+):\s*(.+)$/);
     if (match?.[1] && match[2]) {
       entries[match[1]] = match[2].trim();
@@ -623,21 +627,55 @@ export const make = Effect.gen(function* () {
   // The flag is shared updater state, so callers flip it only while holding a reservation.
   const runUpdaterCheck = Effect.fn("desktop.updates.runUpdaterCheck")(function* (
     allowDowngrade: boolean,
-    refreshing = false,
+    githubOnly = false,
   ) {
     const source = yield* Ref.get(coreSource);
-    if (source) {
-      const stable = (yield* Ref.get(updateStateRef)).channel === "latest";
-      const useMirror = stable && (!refreshing || source === "mirror") && (yield* mirrorOpen);
-      yield* selectCoreSource(useMirror ? "mirror" : "github");
+    const state = yield* Ref.get(updateStateRef);
+    const platform = environment.platform;
+    const coreStable =
+      source && state.channel === "latest" && (platform === "darwin" || platform === "win32");
+    let migrate = false;
+    if (coreStable) {
+      const config = Option.getOrUndefined(yield* Ref.get(appUpdateYmlConfigRef));
+      const useMirror = !githubOnly && config?.provider === "generic" && (yield* mirrorOpen);
+      const release = yield* resolveCoreFeed(
+        electronUpdater.readFeed,
+        platform,
+        useMirror,
+        environment.appVersion,
+        environment.runtimeInfo.appArch === "arm64" ? "arm64" : "x64",
+      ).pipe(
+        Effect.mapError(
+          (cause) =>
+            new ElectronUpdater.ElectronUpdaterCheckForUpdatesError({
+              channel: state.channel,
+              cause,
+            }),
+        ),
+      );
+      yield* electronUpdater.setFeedURL(release.feed);
+      yield* Ref.set(coreSource, release.source);
+      migrate = release.migrate;
+      yield* logUpdaterInfo("selected Core update manifest", {
+        source: release.source,
+        version: release.version,
+      });
+    } else if (source) {
+      // A channel switch must discard any pinned stable manifest, even on the same host.
+      if (state.channel !== "latest") {
+        yield* electronUpdater.setFeedURL(coreGitHub);
+        yield* Ref.set(coreSource, "github");
+      } else {
+        yield* selectCoreSource(!githubOnly && (yield* mirrorOpen) ? "mirror" : "github");
+      }
     }
     const restoreDowngrade = yield* electronUpdater.allowDowngrade;
-    if (allowDowngrade) yield* electronUpdater.setAllowDowngrade(true);
+    if (allowDowngrade || migrate) yield* electronUpdater.setAllowDowngrade(true);
     return yield* electronUpdater.checkForUpdates.pipe(
       Effect.catchTags({
         ElectronUpdaterCheckForUpdatesError: Effect.fn("desktop.updates.retryMirrorCheck")(
           function* (error) {
-            if ((yield* Ref.get(coreSource)) !== "mirror") return yield* error;
+            if (coreStable || (yield* Ref.get(coreSource)) !== "mirror") return yield* error;
             yield* selectCoreSource("github");
             return yield* electronUpdater.checkForUpdates;
           },
@@ -740,7 +778,8 @@ export const make = Effect.gen(function* () {
         yield* logUpdaterInfo("checking for updates", { reason: "download" });
         yield* runUpdaterCheck(
           offered.channel !== desktopUpdateChannelOf(environment.appVersion),
-          true,
+          // A GitHub offer may have superseded a stale mirror. Never refresh it from that mirror.
+          (yield* Ref.get(coreSource)) === "github",
         ).pipe(
           Effect.catchTags({
             ElectronUpdaterCheckForUpdatesError: Effect.fn("desktop.updates.handleRefreshFailure")(
@@ -767,7 +806,10 @@ export const make = Effect.gen(function* () {
       }
       if ((yield* Ref.get(manualMacRelease)) && state.availableVersion) {
         const version = encodeURIComponent(state.availableVersion);
-        const dmg = `${CORE_DESKTOP_MIRROR.url}Core-${version}-arm64.dmg`;
+        // The mirror publishes separate Intel and Apple Silicon DMGs. Electron's
+        // process architecture identifies the installed bundle, including Rosetta.
+        const arch = environment.processArch === "arm64" ? "arm64" : "x64";
+        const dmg = `${CORE_DESKTOP_MIRROR.url}Core-${version}-${arch}.dmg`;
         const opened =
           ((yield* Ref.get(coreSource)) === "mirror" &&
             (yield* mirrorOpen) &&
@@ -795,9 +837,8 @@ export const make = Effect.gen(function* () {
           ElectronUpdaterDownloadUpdateError: Effect.fn("desktop.updates.retryMirrorDownload")(
             function* (error) {
               if ((yield* Ref.get(coreSource)) !== "mirror") return yield* error;
-              yield* selectCoreSource("github");
-              // setFeedURL alone leaves electron-updater's last offer bound to the old provider.
-              const version = yield* electronUpdater.checkForUpdates.pipe(
+              // Bind the retry to a validated GitHub manifest, including platform-only releases.
+              const version = yield* runUpdaterCheck(false, true).pipe(
                 Effect.orElseSucceed(() => null),
               );
               if (!version || version !== state.availableVersion) return yield* error;
@@ -1164,6 +1205,18 @@ export const make = Effect.gen(function* () {
       }),
       Effect.forkScoped,
     );
+    // Recover after a failed startup or offline check without spamming healthy installations.
+    yield* Effect.sleep("15 minutes").pipe(
+      Effect.andThen(
+        Effect.gen(function* () {
+          const state = yield* Ref.get(updateStateRef);
+          if (state.status === "error" && state.errorContext === "check")
+            yield* checkForUpdates("retry");
+        }),
+      ),
+      Effect.forever,
+      Effect.forkScoped,
+    );
     yield* Effect.sleep(AUTO_UPDATE_POLL_INTERVAL).pipe(
       Effect.andThen(checkForUpdates("poll")),
       Effect.forever,
@@ -1296,8 +1349,18 @@ export const make = Effect.gen(function* () {
         Effect.fn("desktop.updates.applyDownloadProgress")(function* (progress) {
           const state = yield* Ref.get(updateStateRef);
           const percent = Math.floor(progress.percent);
+          if (
+            state.status !== "downloading" ||
+            !Number.isFinite(progress.percent) ||
+            progress.percent < 0 ||
+            progress.percent > 100 ||
+            percent < state.downloadPercent
+          )
+            return;
           if (shouldBroadcastDownloadProgress(state, progress.percent) || state.message !== null) {
-            yield* setState(reduceDesktopUpdateStateOnDownloadProgress(state, progress.percent));
+            const current = yield* Ref.get(updateStateRef);
+            if (current.status !== "downloading" || percent < current.downloadPercent) return;
+            yield* setState(reduceDesktopUpdateStateOnDownloadProgress(current, progress.percent));
           }
           const milestone = percent - (percent % 10);
           const lastLoggedMilestone = yield* Ref.get(lastLoggedDownloadMilestoneRef);
@@ -1393,7 +1456,12 @@ export const make = Effect.gen(function* () {
         policy.feedUrl === undefined &&
         feed?.provider === "generic" &&
         feed.url === CORE_DESKTOP_MIRROR.url;
-      yield* Ref.set(coreSource, coreMirror ? "mirror" : null);
+      const coreGitHubRelease =
+        !mockUpdates &&
+        policy.feedUrl === undefined &&
+        isCoreGitHubFeed(feed) &&
+        (environment.platform === "darwin" || environment.platform === "win32");
+      yield* Ref.set(coreSource, coreMirror ? "mirror" : coreGitHubRelease ? "github" : null);
       // Core Mac releases are locally signed disk images. Never invoke Squirrel for them.
       yield* Ref.set(
         manualMacRelease,
