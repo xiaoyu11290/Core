@@ -73,11 +73,10 @@ import { ThreadManagementService } from "./ThreadManagementService.ts";
 import { ThreadLaunchService } from "./ThreadLaunchService.ts";
 
 type Dispatch = Extract<OrchestrationV2Command, { type: "delegated_task.request" }>;
+type CoreDispatchRouting = Omit<NonNullable<Dispatch["coreRouting"]>, "revision">;
 interface DispatchRequest {
   readonly cmd: Dispatch;
-  readonly routing?:
-    | { readonly independent: boolean; readonly specialistHandoff?: true }
-    | undefined;
+  readonly routing?: CoreDispatchRouting | undefined;
 }
 type Row = {
   batch_id: CommandId | null;
@@ -581,6 +580,32 @@ const make = Effect.gen(function* () {
                     revision: context.revision,
                     independent,
                     ...(routing?.specialistHandoff ? { specialistHandoff: true as const } : {}),
+                    ...(routing?.contractVersion === undefined
+                      ? {}
+                      : { contractVersion: routing.contractVersion }),
+                    ...(routing?.contractFrozen === undefined
+                      ? {}
+                      : { contractFrozen: routing.contractFrozen }),
+                    ...(routing?.freeze === undefined ? {} : { freeze: routing.freeze }),
+                    ...(routing?.responsibility === undefined
+                      ? {}
+                      : { responsibility: routing.responsibility }),
+                    ...(routing?.worktreePolicy === undefined
+                      ? {}
+                      : { worktreePolicy: routing.worktreePolicy }),
+                    ...(routing?.worktreeReason === undefined
+                      ? {}
+                      : { worktreeReason: routing.worktreeReason }),
+                    ...(routing?.proposalApproval === undefined
+                      ? {}
+                      : { proposalApproval: routing.proposalApproval }),
+                    ...(routing?.integrationReadiness === undefined
+                      ? {}
+                      : { integrationReadiness: routing.integrationReadiness }),
+                    ...(routing?.reviewGate === undefined
+                      ? {}
+                      : { reviewGate: routing.reviewGate }),
+                    ...(routing?.artifacts === undefined ? {} : { artifacts: routing.artifacts }),
                   },
                 }
               : cmd;

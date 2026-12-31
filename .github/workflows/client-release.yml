@@ -184,7 +184,7 @@ jobs:
           components: rustfmt
       - name: Check all native Rust crates
         run:
-          "for crate in resource-monitor kde-snap-shot hyprland-snap-shot; do\n  cargo fmt --manifest-path \"native/$crate/Cargo.toml\"\
+          "for crate in resource-monitor kde-snap-shot hyprland-snap-shot core-task-protocol; do\n  cargo fmt --manifest-path \"native/$crate/Cargo.toml\"\
           \ -- --check\n  cargo test --locked --manifest-path \"native/$crate/Cargo.toml\"\ndone\n"
   mobile-native-quality:
     name: Mobile native static analysis

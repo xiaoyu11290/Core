@@ -1,0 +1,57 @@
+{
+  "schemaVersion": 1,
+  "requestId": "core-performance-site-001",
+  "request": "build the website from the approved asset pack",
+  "contract": {
+    "version": 1,
+    "contractVersion": 1,
+    "contractFrozen": true,
+    "deliverables": ["asset pack", "API contract", "website implementation", "acceptance report"],
+    "acceptance": ["focused tests pass", "artifacts are recorded"],
+    "artifacts": ["docs/site/asset-pack.json", "docs/site/api-contract.json", "apps/web/src/api.ts"],
+    "retry": {"maxAttempts": 2, "on": ["transient", "provider_unavailable", "conflict"]},
+    "freeze": {"version": 1, "status": "frozen", "frozen": true, "frozenAt": 1, "frozenBy": "benchmark"},
+    "worktreePolicy": "isolated",
+    "worktreeReason": "conflicting_code_changes",
+    "proposalApproval": {"status": "approved", "required": true, "proposalId": "bench-proposal-1"},
+    "integrationReadiness": {"status": "pending", "required": true},
+    "reviewGate": {"status": "pending", "required": true},
+    "responsibility": {"scope": ["coordination core"], "outOfScope": ["provider adapters"], "owner": "benchmark"}
+  },
+  "steps": [
+    {"id": "research", "title": "Research", "goal": "collect the asset pack", "deliverable": "asset pack", "acceptance": "asset pack is recorded", "dependsOn": [], "model": null, "review": false},
+    {"id": "architecture", "title": "Architecture", "goal": "define the API contract", "deliverable": "API contract", "acceptance": "API contract is reviewed", "dependsOn": ["research"], "model": null, "review": false},
+    {"id": "code", "title": "Code", "goal": "implement the website API", "deliverable": "website implementation", "acceptance": "implementation tests pass", "dependsOn": ["architecture"], "model": null, "review": false},
+    {"id": "test", "title": "Test", "goal": "accept the implementation", "deliverable": "acceptance report", "acceptance": "acceptance suite passes", "dependsOn": ["code"], "model": null, "review": true}
+  ],
+  "maxParallel": 2,
+  "timeoutMs": 100,
+  "maxAttempts": 2,
+  "retryBackoffMs": 10,
+  "maxCostUnits": null,
+  "retryOn": ["transient", "provider_unavailable", "conflict"],
+  "contractFrozen": true,
+  "proposalApproved": true,
+  "reviewRequired": true,
+  "integrationRequired": true,
+  "successCommands": [
+    {"type": "start", "commandId": "bench-start-research", "taskId": "research", "now": 0},
+    {"type": "complete", "commandId": "bench-complete-research", "taskId": "research", "now": 1, "costUnits": 1, "result": "asset pack"},
+    {"type": "complete", "commandId": "bench-complete-research", "taskId": "research", "now": 1, "costUnits": 1, "result": "duplicate no-op"},
+    {"type": "start", "commandId": "bench-start-architecture", "taskId": "architecture", "now": 2},
+    {"type": "fail", "commandId": "bench-fail-architecture", "taskId": "architecture", "now": 3, "failure": "transient", "error": "fixture timeout"},
+    {"type": "start", "commandId": "bench-retry-architecture", "taskId": "architecture", "now": 13},
+    {"type": "complete", "commandId": "bench-complete-architecture", "taskId": "architecture", "now": 14, "costUnits": 1, "result": "API contract"},
+    {"type": "start", "commandId": "bench-start-code", "taskId": "code", "now": 15},
+    {"type": "complete", "commandId": "bench-complete-code", "taskId": "code", "now": 16, "costUnits": 1, "result": "implementation"},
+    {"type": "start", "commandId": "bench-start-test", "taskId": "test", "now": 17},
+    {"type": "complete", "commandId": "bench-complete-test", "taskId": "test", "now": 18, "costUnits": 1, "result": "acceptance"},
+    {"type": "approveReview", "commandId": "bench-approve-review", "now": 19},
+    {"type": "markIntegrated", "commandId": "bench-mark-integrated", "now": 20}
+  ],
+  "cancelCommands": [
+    {"type": "pause", "commandId": "bench-pause"},
+    {"type": "resume", "commandId": "bench-resume"},
+    {"type": "cancel", "commandId": "bench-cancel", "now": 30}
+  ]
+}

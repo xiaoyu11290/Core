@@ -1,0 +1,62 @@
+name: Core focused validation
+
+on:
+  pull_request:
+  push:
+    branches:
+      - "codex/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  focused:
+    name: Focused tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-14, windows-2022]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Setup Vite+
+        uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1.15.0
+        with:
+          node-version-file: package.json
+          run-install: false
+      - name: Install from the locked dependency graph
+        run: vp install --frozen-lockfile
+      - name: Confirm frozen lockfile stayed unchanged
+        run: git diff --exit-code HEAD -- pnpm-lock.yaml
+      - name: Ensure Electron runtime for desktop updater tests
+        run: vp run --filter @t3tools/desktop ensure:electron
+      - name: Run cross-platform focused tests
+        run: >-
+          vp test run
+          apps/server/src/mcp/delegationProtocol.test.ts
+          apps/server/src/orchestration-v2/CoreRuntimePlan.test.ts
+          apps/server/src/process/windowsTcpListeners.test.ts
+          apps/desktop/src/updates/DesktopUpdates.test.ts
+          apps/desktop/src/updates/DesktopRemoteUpdates.test.ts
+          packages/shared/src/path.test.ts
+      - name: Typecheck server
+        working-directory: apps/server
+        run: vp run typecheck
+      - name: Check Rust protocol
+        if: runner.os == 'Linux'
+        env:
+          RUSTUP_TOOLCHAIN: stable
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt
+          cargo fmt --manifest-path native/core-task-protocol/Cargo.toml -- --check
+          cargo test --locked --manifest-path native/core-task-protocol/Cargo.toml
+      - name: Run Rust routing benchmark smoke
+        if: runner.os == 'Linux'
+        env:
+          RUSTUP_TOOLCHAIN: stable
+        run: vp run bench:core-routing

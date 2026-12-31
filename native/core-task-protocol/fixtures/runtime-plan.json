@@ -1,0 +1,27 @@
+{
+  "requestId": "fixture-request",
+  "request": "ship the fix",
+  "steps": [
+    {"id": "research", "dependsOn": [], "review": false},
+    {"id": "implement", "dependsOn": ["research"], "review": true}
+  ],
+  "tasks": [
+    {"id": "research", "status": "pending", "attempts": 0, "startedAt": null, "finishedAt": null, "retryAfter": null, "costUnits": 0, "result": null, "error": null},
+    {"id": "implement", "status": "pending", "attempts": 0, "startedAt": null, "finishedAt": null, "retryAfter": null, "costUnits": 0, "result": null, "error": null}
+  ],
+  "maxParallel": 2,
+  "timeoutMs": 1000,
+  "maxAttempts": 2,
+  "retryBackoffMs": 10,
+  "maxCostUnits": null,
+  "retryOn": ["transient"],
+  "contractFrozen": true,
+  "proposalApproved": true,
+  "reviewRequired": true,
+  "reviewApproved": false,
+  "integrationRequired": true,
+  "integrationReady": false,
+  "status": "running",
+  "totalCostUnits": 0,
+  "appliedCommands": []
+}

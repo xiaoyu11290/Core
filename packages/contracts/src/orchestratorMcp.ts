@@ -45,6 +45,7 @@ import {
 } from "./orchestrationV2.ts";
 import { ProviderOptionSelection, ProviderOptionSelectionValue } from "./model.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
+import { OrchestratorMcpTaskContract } from "./taskContract.ts";
 
 const OrchestratorMcpPrompt = TrimmedNonEmptyString.check(Schema.isMaxLength(120_000));
 const OrchestratorMcpTitle = TrimmedNonEmptyString.check(Schema.isMaxLength(512));
@@ -203,6 +204,7 @@ const parallelAssignment = Schema.Struct({
     description:
       "Core main with existing work: name the separate output and why it needs a new owner. Revise via t3_thread_send.",
   }),
+  contract: Schema.optional(OrchestratorMcpTaskContract),
 });
 export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
   parallel: Schema.optional(
@@ -256,6 +258,7 @@ export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
     }),
   ),
   interactionMode: Schema.optional(OrchestratorMcpInteractionMode),
+  contract: Schema.optional(OrchestratorMcpTaskContract),
 });
 // Keep the wire vocabulary of older clients. The director rejects retired
 // child Plan/Goal mutations explicitly; existing persisted modes stay readable.

@@ -282,7 +282,7 @@ function AboutVersionSection() {
     void bridge
       .checkForUpdate()
       .then((result) => {
-        if (!result.checked) {
+        if (!result.checked || result.state.status === "error") {
           const { t } = readWebI18n();
           const currentDenial = hasDesktopBridge
             ? managedUpdatesDenial(primaryPolicy, t)
@@ -344,8 +344,17 @@ function AboutVersionSection() {
         id={searchableSetting("app-version").id}
         title={<AboutVersionTitle />}
         description={
-          updateState?.releasePageDownload && !updatesDenial ? (
+          updateState?.status === "error" &&
+          updateState.errorContext === "check" &&
+          !updatesDenial ? (
+            t("settings.about.error.checkTitle")
+          ) : updateState?.releasePageDownload && !updatesDenial ? (
             <>
+              {action === "download" && updateState.availableVersion ? (
+                <span className="block font-medium text-foreground">
+                  {t("desktopUpdate.readyDownload", { version: updateState.availableVersion })}
+                </span>
+              ) : null}
               {translateWebSource(
                 locale,
                 "Core checks for updates automatically. Download the Mac disk image to install a new version.",

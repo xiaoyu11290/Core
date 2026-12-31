@@ -45,6 +45,7 @@ export * from "./guestShare.ts";
 export * from "./guestStream.ts";
 export * from "./applicationEvent.ts";
 export * from "./orchestratorMcp.ts";
+export * from "./taskContract.ts";
 export * from "./coreProject.ts";
 export * from "./coreVersions.ts";
 export * from "./coreCoordination.ts";

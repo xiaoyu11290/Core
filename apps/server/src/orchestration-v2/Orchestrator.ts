@@ -10126,6 +10126,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         childThreadId,
         nativeTaskRef: null,
         prompt: command.task,
+        ...(command.contract ? { contract: command.contract } : {}),
         title: command.title ?? null,
         model: command.modelSelection.model,
         modelSelection: command.modelSelection,
@@ -10790,6 +10791,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         childThreadId: null,
         remoteChild: command.remoteChild,
         prompt: command.task,
+        ...(command.contract ? { contract: command.contract } : {}),
         result: null,
       },
     });

@@ -21,6 +21,7 @@ import { WebI18nContext } from "../../i18n/WebI18nContext";
 import { translateWebMessage } from "../../i18n/messages";
 
 const fixture = vi.hoisted(() => ({
+  mac: false,
   checking: false,
   installing: false,
   locale: "en" as "en" | "zh-CN",
@@ -48,7 +49,20 @@ vi.mock("../../env", async (original) => ({
 vi.mock("../../state/desktopUpdate", async (original) => ({
   ...(await original<typeof import("../../state/desktopUpdate")>()),
   useDesktopUpdateState: () =>
-    fixture.checking ? checkState : fixture.installing ? installState : updateState,
+    fixture.mac
+      ? {
+          ...updateState,
+          releasePageDownload: true,
+          availableVersion: "0.4.3",
+          currentVersion: "4.0.0",
+          hostArch: "arm64" as const,
+          appArch: "arm64" as const,
+        }
+      : fixture.checking
+        ? checkState
+        : fixture.installing
+          ? installState
+          : updateState,
 }));
 vi.mock("../../state/managedPolicy", async (original) => ({
   ...(await original<typeof import("../../state/managedPolicy")>()),
@@ -122,9 +136,10 @@ const installState: DesktopUpdateState = {
   status: "downloaded",
   downloadedVersion: "1.1.0",
 };
-it.each(["owned", "raw", "empty", "resolved"] as const)(
-  "uses settlement locale for About download failure: %s",
+it.each(["owned", "raw", "empty", "resolved", "mac"] as const)(
+  "handles the About download action and localized failures: %s",
   async (kind) => {
+    fixture.mac = kind === "mac";
     fixture.installing = false;
     fixture.toast.mockReset();
     fixture.download.mockReset();
@@ -160,6 +175,7 @@ it.each(["owned", "raw", "empty", "resolved"] as const)(
       [Symbol.dispose]() {
         if (descriptor) Object.defineProperty(window, "desktopBridge", descriptor);
         else Reflect.deleteProperty(window, "desktopBridge");
+        fixture.mac = false;
         fixture.locale = "en";
       },
     };
@@ -195,6 +211,17 @@ it.each(["owned", "raw", "empty", "resolved"] as const)(
         });
       },
     };
+    if (kind === "mac") {
+      fixture.locale = "zh-CN";
+      await screen.rerender(surface("zh-CN"));
+      const installer = page.getByRole("button", { name: "下载 Mac 安装包", exact: true });
+      await expect.element(installer).toBeEnabled();
+      await expect.element(page.getByText("更新 0.4.3 已可下载")).toBeVisible();
+      await installer.click();
+      expect(fixture.download).toHaveBeenCalledExactlyOnceWith();
+      expect(fixture.install).not.toHaveBeenCalled();
+      return;
+    }
     await page.getByRole("button", { name: "Download", exact: true }).click();
     expect(fixture.download).toHaveBeenCalledExactlyOnceWith();
     expect(fixture.toast).not.toHaveBeenCalled();
@@ -558,8 +585,8 @@ it.each(["owned", "raw", "empty", "resolved"] as const)(
   },
 );
 
-it.each(["owned", "raw", "empty"] as const)(
-  "uses settlement locale for About unchecked update result: %s",
+it.each(["owned", "raw", "empty", "failed"] as const)(
+  "uses settlement locale for About declined or failed update check: %s",
   async (kind) => {
     fixture.installing = false;
     fixture.checking = true;
@@ -572,9 +599,10 @@ it.each(["owned", "raw", "empty"] as const)(
     expect(resolveDesktopUpdateButtonAction(checkState)).toBe("none");
     expect(appAtomRegistry.get(primaryEnvironmentIdAtom)).toBeNull();
     const resolved: DesktopUpdateCheckResult = {
-      checked: false,
+      checked: kind === "failed",
       state: {
         ...checkState,
+        status: kind === "failed" ? "error" : "idle",
         message: kind === "owned" ? null : kind === "raw" ? "Literal $& {check}" : "",
       },
     };

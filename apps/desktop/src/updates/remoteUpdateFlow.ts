@@ -53,6 +53,13 @@ export function nextRemoteDesktopUpdateStep(
           : { reasonMessage: disabledReasonMessage }),
     };
   }
+  if (state.releasePageDownload) {
+    return {
+      action: "done",
+      outcome: "failed",
+      reason: "This Core Mac update requires manual DMG installation from the release page.",
+    };
+  }
   // Reinstalling a failed version disrupts threads without updating; retries require the local user.
   if (
     state.notAppliedVersion !== undefined &&
